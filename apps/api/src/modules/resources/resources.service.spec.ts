@@ -2,7 +2,18 @@ import { Test } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
 import type { Mock } from 'vitest';
 import { PRISMA } from '../../prisma/prisma.module.ts';
+import { STORAGE, type StorageAdapter } from '../../common/storage/storage.service.ts';
 import { ResourcesService } from './resources.service.ts';
+
+/** StorageAdapter 测试桩：本 spec 只测资源 CRUD，桩上的方法不会被触达（附件联动在 files 侧测） */
+const storageStub = {
+  mode: 'local',
+  presignPut: vi.fn(),
+  presignGet: vi.fn(),
+  headObject: vi.fn(),
+  deleteObject: vi.fn(),
+  readFile: vi.fn(),
+} satisfies Partial<StorageAdapter> & Pick<StorageAdapter, 'mode'>;
 
 describe('ResourcesService', () => {
   let service: ResourcesService;
@@ -14,6 +25,8 @@ describe('ResourcesService', () => {
     update: Mock;
     delete: Mock;
   };
+  /** 附件联动用（softDelete/purge 会触达 file.updateMany / file.findMany） */
+  let file: { findMany: Mock; updateMany: Mock; deleteMany: Mock };
 
   const row = {
     id: 'r1',
@@ -39,9 +52,18 @@ describe('ResourcesService', () => {
       update: vi.fn(),
       delete: vi.fn(),
     };
+    file = { findMany: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() };
+    // purge 遍历附件：默认空列表，删除路径零附件也成立
+    file.findMany.mockResolvedValue([]);
+    // 数组形态事务：按真实语义并发执行传入的 Promise，构造数组时的 update/delete 调用已被记录
+    const $transaction = vi.fn((ops: Promise<unknown>[]) => Promise.all(ops));
 
     const moduleRef = await Test.createTestingModule({
-      providers: [ResourcesService, { provide: PRISMA, useValue: { resource } }],
+      providers: [
+        ResourcesService,
+        { provide: PRISMA, useValue: { resource, file, $transaction } },
+        { provide: STORAGE, useValue: storageStub },
+      ],
     }).compile();
 
     service = moduleRef.get(ResourcesService);

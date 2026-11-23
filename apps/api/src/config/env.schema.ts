@@ -89,10 +89,14 @@ export const envSchema = z
     // ── 预留（当前未接入，缺失不影响启动）──
     // Redis 连接串，M3 用于限流计数、令牌黑名单与队列
     REDIS_URL: z.url().optional(),
-    // 腾讯云 COS 访问端点，M4 用于文档原件存储
+    // 腾讯云 COS 访问端点，M3 用于文档原件存储
     COS_ENDPOINT: z.url().optional(),
     // 腾讯云 COS 存储桶名，与 COS_ENDPOINT 配套
     COS_BUCKET: z.string().optional(),
+    // 四者齐备走 COS 模式，任一缺失自动降级本地磁盘（09 方案 §4.4
+    COS_SECRET_ID: z.string().optional(),
+    // 腾讯云 COS SecretKey。只在创建时显示一次，泄露 = 全账号资源可操作
+    COS_SECRET_KEY: z.string().optional(),
     // SMTP 主机，作为 Resend 之外的备用发信通道
     SMTP_HOST: z.string().optional(),
     // 大模型调用密钥，M4 用于 RAG 问答与向量化

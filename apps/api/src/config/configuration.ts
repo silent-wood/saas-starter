@@ -29,6 +29,14 @@ export default () => ({
   redis: {
     url: process.env.REDIS_URL ?? null,
   },
+  // 对象存储（09 方案）。四项齐备 = COS 模式；任一缺失 = 本地磁盘模式，
+  // StorageModule 装配时选实现并在启动日志注明（AC-13）
+  storage: {
+    endpoint: process.env.COS_ENDPOINT ?? null,
+    bucket: process.env.COS_BUCKET ?? null,
+    secretId: process.env.COS_SECRET_ID ?? null,
+    secretKey: process.env.COS_SECRET_KEY ?? null,
+  },
 
   jwt: {
     // 签名密钥。env.schema 已保证长度 >= 32，这里的 '' 兜底只为满足类型；

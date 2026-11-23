@@ -10,6 +10,7 @@ import { ERROR_CODES } from '@saas/shared';
 import cookieParser from 'cookie-parser';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor.js';
+import express from 'express';
 /**
  * 全局装配：前缀、校验、统一响应 / 统一错误、安全头、CORS、Swagger。
  *
@@ -58,6 +59,7 @@ export function setupApp(app: INestApplication): INestApplication {
     credentials: true, // refresh token 走 httpOnly cookie，必须开
   });
 
+  app.use('/api/v1/files/local-upload', express.raw({ type: '*/*', limit: '10mb' }));
   // Swagger：仅非生产开放
   if (config.get<string>('nodeEnv') !== 'production') {
     const doc = SwaggerModule.createDocument(

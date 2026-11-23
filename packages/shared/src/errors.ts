@@ -45,6 +45,11 @@ export const ERROR_CODES = {
   // 资源族：资源不存在，或存在但不属于当前租户。
   // 跨租户访问统一返回它而非 TENANT_MISMATCH，避免暴露"这个 id 真实存在"（见 TSD §4.x 错误提示表）
   RESOURCE_NOT_FOUND: 'RESOURCE_NOT_FOUND',
+
+  // 文件
+  FILE_NOT_FOUND: 'FILE_NOT_FOUND',
+  FILE_NOT_UPLOAD: 'FILE_NOT_UPloAD',
+  STORAGE_NOT_CONFIGURED: 'STORAGE_NOT_CONFIGURED',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

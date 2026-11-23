@@ -1,9 +1,19 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { PRISMA } from '../../prisma/prisma.module.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import {
+  AttachmentListResult,
   ERROR_CODES,
+  FileMeta,
   ResourceCreateInput,
+  ResourceDetail,
   ResourceUpdateInput,
   TrashItem,
   TrashListResult,
@@ -12,6 +22,7 @@ import {
   type ResourceQuery,
 } from '@saas/shared';
 import type { Prisma } from '../../generated/prisma/client.ts';
+import { STORAGE, StorageAdapter } from '../../common/storage/storage.service.ts';
 
 /**
  * 资源域数据访问。
@@ -52,6 +63,17 @@ const TRASH_INCLUDE = {
   creator: { select: { nickname: true } },
   deleter: { select: { nickname: true } },
 } as const;
+
+/** 附件元数据映射列：与 shared 的 fileMetaSchema 同形（url 语义见方案 v1.1） */
+const ATTACHMENTS_INCLUDE = {
+  creator: { select: { nickname: true } },
+  files: {
+    where: { status: 'ready', deletedAt: null },
+    orderBy: { createdAt: 'asc' as const },
+    select: { id: true, url: true, originalName: true, mimeType: true, sizeBytes: true },
+  },
+} as const;
+
 /** 映射只用到这些列；用窄接口而不是 Prisma 生成类型，避免被 ORM 版本反向绑死 */
 interface ResourceRow {
   id: string;
@@ -71,9 +93,13 @@ interface TrashRow extends ResourceRow {
 
 @Injectable()
 export class ResourcesService {
+  private readonly logger: Logger = new Logger(ResourcesService.name);
   // 用符号 PRISMA 注入而不是 PrismaService 类：注入的是「被租户扩展包装过的
   // client」，普通 PrismaClient 不认 tenantId 自动注入。
-  constructor(@Inject(PRISMA) private readonly prisma: ExtendedPrismaClient) {}
+  constructor(
+    @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
+    @Inject(STORAGE) private readonly storage: StorageAdapter,
+  ) {}
 
   /** 资源列表：只含未删除的行，按创建时间倒序 */
   async list(query: ResourceQuery): Promise<ResourceListResult> {
@@ -105,13 +131,13 @@ export class ResourcesService {
   }
 
   /** 详情：回收站里的资源同样视为不存在 */
-  async detail(id: string): Promise<ResourceItem> {
+  async detail(id: string): Promise<ResourceDetail> {
     const row = await this.prisma.resource.findFirst({
       where: { id, deletedAt: null },
-      include: CREATOR_INCLUDE,
+      include: ATTACHMENTS_INCLUDE,
     });
     if (!row) throw notFound();
-    return toItem(row);
+    return toDetailItem(row);
   }
 
   /**
@@ -174,14 +200,23 @@ export class ResourcesService {
     // 前端才能区分「我刚删成功」和「这条早就被人删了」
     const current = await this.prisma.resource.findFirst({ where: { id, deletedAt: null } });
     if (!current) throw notFound();
-    await this.prisma.resource.update({
-      where: { id },
-      // ⚠️ 必须写 deletedAt，它是「是否在回收站」的唯一判据。
-      // 曾经这里只写了 updatedAt + deletedBy，结果接口返回 200、列表却仍然查得到
-      // （相当于没删），单测也没覆盖这条路径，一路全绿到手工验证才发现。
-      // 加字段时想清楚：谁读 deletedAt，谁读 deletedBy——两者缺一都会出现「半删」状态。
-      data: { deletedAt: new Date(), deletedBy: userId },
-    });
+    await this.prisma.$transaction([
+      this.prisma.resource.update({
+        where: { id },
+        // 必须写 deletedAt，它是「是否在回收站」的唯一判据。
+        // 曾经这里只写了 updatedAt + deletedBy，结果接口返回 200、列表却仍然查得到
+        // （相当于没删），单测也没覆盖这条路径，一路全绿到手工验证才发现。
+        // 加字段时想清楚：谁读 deletedAt，谁读 deletedBy——两者缺一都会出现「半删」状态。
+        data: { deletedAt: new Date(), deletedBy: userId },
+      }),
+      // 附件随资源进回收站；恢复时一并复位（AC-11）。
+      // updateMany 的 where 会被租户扩展合并 tenantId（File 已入白名单），不会跨租户
+      this.prisma.file.updateMany({
+        where: { resourceId: id, deletedAt: null },
+        data: { deletedAt: new Date() },
+      }),
+    ]);
+
     return { id };
   }
 
@@ -217,14 +252,22 @@ export class ResourcesService {
     // 超窗与「不属于本租户」统一 404，不暴露 id 是否存在
     if (!row) throw notFound('该资源已超过 30 天可恢复期');
 
-    const restored = await this.prisma.resource.update({
-      where: { id },
-      // 两个字段一起清：只清 deletedAt 会留下「正常资源却有删除人」的脏数据，
-      // 回收站列表和 createdByName 之外的展示都会跟着错
-      data: { deletedAt: null, deletedBy: null },
-      include: CREATOR_INCLUDE,
-    });
-    return toItem(restored);
+    const restored = await this.prisma.$transaction([
+      this.prisma.resource.update({
+        where: { id },
+        // 两个字段一起清：只清 deletedAt 会留下「正常资源却有删除人」的脏数据，
+        // 回收站列表和 createdByName 之外的展示都会跟着错
+        data: { deletedAt: null, deletedBy: null },
+        include: CREATOR_INCLUDE,
+      }),
+      // 附件随资源进回收站；恢复时一并复位（AC-11）。
+      // updateMany 的 where 会被租户扩展合并 tenantId（File 已入白名单），不会跨租户
+      this.prisma.file.updateMany({
+        where: { resourceId: id, deletedAt: null },
+        data: { deletedAt: new Date() },
+      }),
+    ]);
+    return toItem(restored[0]);
   }
 
   /**
@@ -239,8 +282,70 @@ export class ResourcesService {
     });
     if (!row) throw notFound('该资源不在回收站中');
 
-    await this.prisma.resource.delete({ where: { id } });
+    // 先清理附件对象
+    const attachments = await this.prisma.file.findMany({
+      where: { resourceId: id },
+      select: { id: true, objectKey: true },
+    });
+    for (const att of attachments) {
+      try {
+        await this.storage.deleteObject(att.objectKey);
+      } catch (error) {
+        this.logger?.error?.(`purge 对象删除失败 key=${att.objectKey}`, error as Error);
+      }
+    }
+    await this.prisma.$transaction([
+      this.prisma.file.deleteMany({ where: { resourceId: id } }),
+      this.prisma.resource.delete({ where: { id } }),
+    ]);
+
     return { id };
+  }
+
+  /** 绑定附件（member 可调用，无 @Roles）：幂等——presign 已落 resourceId 时直接返回列表 */
+  async bindAttachment(resourceId: string, fileId: string): Promise<AttachmentListResult> {
+    const resource = await this.prisma.resource.findFirst({
+      where: { id: resourceId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!resource) throw notFound();
+
+    const file = await this.prisma.file.findFirst({
+      where: { id: fileId, deletedAt: null },
+    });
+    if (!file) {
+      throw new NotFoundException({ code: ERROR_CODES.FILE_NOT_FOUND, message: '文件资源不存在' });
+    }
+    if (file.purpose !== 'attachment') {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_FAILED,
+        message: '仅附件类型文件坑定资源',
+      });
+    }
+    if (file.resourceId && file.resourceId !== resourceId) {
+      throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: '文件已绑定其他资源' });
+    }
+    if (!file.resourceId) {
+      await this.prisma.file.update({
+        where: {
+          id: fileId,
+        },
+        data: {
+          resourceId,
+        },
+      });
+    }
+    return this.listAttachments(resourceId);
+  }
+
+  /** 附件列表：仅 ready 且未软删（AC-14 同口径） */
+  async listAttachments(resourceId: string): Promise<AttachmentListResult> {
+    const rows = await this.prisma.file.findMany({
+      where: { resourceId, status: 'ready', deletedAt: null },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, url: true, originalName: true, mimeType: true, sizeBytes: true },
+    });
+    return { attachments: rows };
   }
 }
 
@@ -255,6 +360,10 @@ function trashCutoff(): Date {
  */
 function notFound(message = '资源不存在或已被删除'): NotFoundException {
   return new NotFoundException({ code: ERROR_CODES.RESOURCE_NOT_FOUND, message });
+}
+
+function toDetailItem(row: ResourceRow & { files: FileMeta[] }): ResourceDetail {
+  return { ...toItem(row), attachments: row.files };
 }
 
 /** DB 行 → 接口出参。Date 转 ISO 字符串在 HTTP 序列化时本来也会发生，显式转是为了统一类型 */

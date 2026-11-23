@@ -2,10 +2,10 @@
 
 generator client {
   // Prisma 7 新 provider，生成物不再写 node_modules
-  provider = "prisma-client"
+  provider            = "prisma-client"
   // 必填（v7 新增）：产物落 src/generated/prisma，该目录已被 .gitignore 忽略
   // 每次 prisma generate 重新生成，不入库
-  output   = "../src/generated/prisma"
+  output              = "../src/generated/prisma"
   // 生成 ESM 相对导入带 .ts 扩展名：tsx 直接跑 prisma/seed.ts 需要它
   //（写成 .js 时 tsx 解析不到 .ts 源文件）
   // ⚠️ 必须同时给 tsconfig 开 rewriteRelativeImportExtensions，
@@ -40,34 +40,35 @@ enum MemberStatus {
 
 // users：全局表（不含 tenant_id），认证主体
 model User {
-  id              String       @id @default(cuid())
-  email           String       @unique
+  id              String     @id @default(cuid())
+  email           String     @unique
   // bcrypt 产 60 字符，VarChar(100) 留余量应对算法升级
-  passwordHash    String       @map("password_hash") @db.VarChar(100)
-  nickname        String       @db.VarChar(50)
-  avatarUrl       String?      @map("avatar_url") @db.VarChar(500)
-  emailVerifiedAt DateTime?    @map("email_verified_at") // 空 = 未验证
-  lastLoginAt     DateTime?    @map("last_login_at")
-  status          UserStatus   @default(active)
-  createdAt       DateTime     @default(now()) @map("created_at")
-  updatedAt       DateTime     @updatedAt @map("updated_at") // 由 Prisma 维护，不走 DB trigger
+  passwordHash    String     @map("password_hash") @db.VarChar(100)
+  nickname        String     @db.VarChar(50)
+  avatarUrl       String?    @map("avatar_url") @db.VarChar(500)
+  emailVerifiedAt DateTime?  @map("email_verified_at") // 空 = 未验证
+  lastLoginAt     DateTime?  @map("last_login_at")
+  status          UserStatus @default(active)
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at") // 由 Prisma 维护，不走 DB trigger
 
-  memberships     Membership[]
+  memberships      Membership[]
   // 命名关系：User 与 Tenant 之间只有一条外键（Tenant.ownerId），
   // 显式命名避免歧义
-  ownedTenants    Tenant[]     @relation("TenantOwner")
-  emailTokens     EmailToken[]
-  refreshTokens   RefreshToken[]
+  ownedTenants     Tenant[]       @relation("TenantOwner")
+  emailTokens      EmailToken[]
+  refreshTokens    RefreshToken[]
   // 邀请域：同一张 users 表两条外键（邀请人 / 接受人），必须显式命名
-  sentInvites     Invite[]     @relation("InviteInviter")
-  acceptedInvites Invite[]     @relation("InviteAccepter")
+  sentInvites      Invite[]       @relation("InviteInviter")
+  acceptedInvites  Invite[]       @relation("InviteAccepter")
   // 资源域反向关系：Resource 有两条外键指向 users，名称必须与那边一一对应
-  createdResources Resource[] @relation("ResourceCreator")
-  deletedResources Resource[] @relation("ResourceDeleter")
+  createdResources Resource[]     @relation("ResourceCreator")
+  deletedResources Resource[]     @relation("ResourceDeleter")
+  // 文件与反向关系
+  uploadedFiles    File[]         @relation("FileUploader")
 
   @@map("users")
 }
-
 
 // tenants：租户表（全局表）；deletedAt 软删除 = 回收站（步骤 8 资源回收站同模式）
 model Tenant {
@@ -83,10 +84,10 @@ model Tenant {
   owner       User         @relation("TenantOwner", fields: [ownerId], references: [id])
   memberships Membership[]
   invites     Invite[]
+
   @@index([ownerId]) // 查"我拥有的租户"
   @@map("tenants")
 }
-
 
 // memberships：用户↔租户关联，RBAC 载体（步骤 7 多租户隔离的数据基础）
 model Membership {
@@ -123,16 +124,16 @@ enum EmailTokenType {
 
 // email_tokens: 验证 / 重置 里ing拍；库中只留哈希，原文仅出现在邮件链接
 model EmailToken {
-  id          String        @id @default(cuid())
-  userId      String        @map("user_id")
-  type        EmailTokenType
+  id        String         @id @default(cuid())
+  userId    String         @map("user_id")
+  type      EmailTokenType
   // SHA-256 的 hex，固定 64 字符：不存明文令牌
-  tokenHash   String        @map("token_hash") @db.VarChar(64)
-  expiresAt   DateTime      @map("expires_at")
-  usedAt      DateTime?     @map("used_at") // 非空 = 已消费，防重放
-  createdAt   DateTime      @default(now()) @map("created_at")
-  payload     Json
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String         @map("token_hash") @db.VarChar(64)
+  expiresAt DateTime       @map("expires_at")
+  usedAt    DateTime?      @map("used_at") // 非空 = 已消费，防重放
+  createdAt DateTime       @default(now()) @map("created_at")
+  payload   Json
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([tokenHash]) // 校验时按哈希反查
   @@index([userId, type]) // 重发前失效旧的同类令牌
@@ -155,8 +156,6 @@ model RefreshToken {
   @@map("refresh_tokens")
 }
 
-
-
 // ─────────────────────────────────────────────────────────────
 // AI 域（M4 知识库问答用，先建是为了让首个 migration 带上 pgvector）
 // ─────────────────────────────────────────────────────────────
@@ -170,21 +169,22 @@ enum AiDocStatus {
 
 // ai_documents：租户知识库文档元数据
 model AiDocument {
-  id       String      @id @default(cuid())
-  tenantId String      @map("tenant_id")
+  id           String      @id @default(cuid())
+  tenantId     String      @map("tenant_id")
   // files 表属文件域（后续步骤建表），先落标量列；
   // 届时补一个加 FK 约束的 migration 接上 relation
-  fileId   String      @map("file_id")
-  status   AiDocStatus @default(processing)
+  fileId       String      @map("file_id")
+  status       AiDocStatus @default(processing)
   // failed 原因；VarChar(500) 防超长错误信息塞库
-  errorMessage String? @map("error_message") @db.VarChar(500)
+  errorMessage String?     @map("error_message") @db.VarChar(500)
   // 摄入完成回填：切片总数
-  chunkCount   Int     @default(0) @map("chunk_count")
-  uploadedBy   String  @map("uploaded_by")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  chunkCount   Int         @default(0) @map("chunk_count")
+  uploadedBy   String      @map("uploaded_by")
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
 
   chunks AiChunk[]
+
   @@index([tenantId]) // 建模纪律 2：租户表必备 tenant_id 索引
   @@map("ai_documents")
 }
@@ -192,17 +192,18 @@ model AiDocument {
 // ai_chunks：切分片段 + 向量；vector 类型 Prisma 不支持，
 // 走 Unsupported + 手写 migration SQL（§7.7：EXTENSION + ivfflat 索引）
 model AiChunk {
-  id         String   @id @default(cuid())
-  tenantId   String   @map("tenant_id") // 冗余列：检索强制过滤主键
-  documentId String   @map("document_id")
+  id         String                       @id @default(cuid())
+  tenantId   String                       @map("tenant_id") // 冗余列：检索强制过滤主键
+  documentId String                       @map("document_id")
   seq        Int // 片段序号
   content    String // 片段文本（引用展示）
   // 可空：切片先入库、向量化完成后再回填
   embedding  Unsupported("vector(1536)")?
-  tokenCount Int      @map("token_count")
-  createdAt  DateTime @default(now()) @map("created_at")
+  tokenCount Int                          @map("token_count")
+  createdAt  DateTime                     @default(now()) @map("created_at")
 
   document AiDocument @relation(fields: [documentId], references: [id], onDelete: Cascade) // 文档删则向量删
+
   @@index([tenantId, documentId])
   @@map("ai_chunks")
 }
@@ -269,6 +270,8 @@ model Resource {
   creator User  @relation("ResourceCreator", fields: [createdBy], references: [id])
   deleter User? @relation("ResourceDeleter", fields: [deletedBy], references: [id])
 
+  files File[] @relation("ResourceFiles")
+
   @@index([tenantId, deletedAt]) // 正常列表与回收站共用
   @@index([tenantId, category]) // 分类过滤
   @@map("resources")
@@ -315,6 +318,81 @@ model Invite {
   @@index([tenantId, status])
   @@index([email])
   @@map("invites")
+}
+
+// ----------文件域------------
+enum FileStatus {
+  pending // presign 已落库，对象尚未确认上传
+  ready // confirm 已通过
+}
+
+enum FilePurpose {
+  avatar
+  logo
+  attachment
+}
+
+// 每个字段的读法：字段名  类型  属性1 属性2 ...（类型必填，属性可选、顺序无关）
+model File {
+  // 主键。String = PG 里的 TEXT；
+  // @id = 声明为主键（等价 SQL：PRIMARY KEY，天然唯一 + NOT NULL）；
+  // @default(cuid()) = 插入时若未传值，由 Prisma 生成 25 位字符串 id
+  //   （cuid 是应用侧生成的碰撞免疫 id，不走数据库序列，分库迁移无负担）
+  id String @id @default(cuid())
+
+  // 外键标量列。@map("tenant_id") = TS/Client 里仍叫 tenantId，
+  //   落库时列名映射为蛇形 tenant_id（本项目全库蛇形命名，靠 @map 统一）；
+  // @db.VarChar(32) = PG 原生类型覆盖默认 TEXT，限长 32（tenant id 是 cuid，够用）
+  tenantId String @map("tenant_id") @db.VarChar(32)
+
+  // 枚举类型：类型写枚举名（FilePurpose，上方已定义），落库为 PG enum 类型；
+  // 没写 @default = 必填，创建时必须显式传（avatar/logo/attachment 三选一）
+  purpose FilePurpose
+
+  // 枚举 + 默认值：新建文件行一律先 pending（presign 已落库、对象还没传上来），
+  // confirm 通过后由代码改为 ready
+  status FileStatus @default(pending)
+
+  // String? 的 ? = 可空（SQL 的 NULL）。attachment 时必填（service 层校验），
+  // avatar/logo 不归属任何资源、恒 null —— 可空是建模语义，不是偷懒
+  resourceId String? @map("resource_id")
+
+  // 上传者 user id，必填外键标量（谁上传的，审计口径）
+  uploadedBy String @map("uploaded_by") @db.VarChar(32)
+
+  // 对象在存储桶里的 key。t/{tenantId}/{fileId}{ext}，跨租户永不共享对象前缀；
+  // 必填：presign 时就生成，不等 confirm
+  objectKey    String    @map("object_key") @db.VarChar(500)
+  // confirm 回填：站内下载相对路径 /api/v1/files/{id}/download（方案 v1.1 §4.3-2）
+  url          String?   @map("url") @db.VarChar(500)
+  originalName String    @map("original_name") @db.VarChar(255)
+  mimeType     String    @map("mime_type") @db.VarChar(100)
+  // 配额统计口径（M4），以 confirm 时 HEAD 核对值为准
+  sizeBytes    Int       @map("size_bytes")
+  // 跟随资源软删；资源恢复时复位
+  deletedAt    DateTime? @map("deleted_at")
+  // @default(now()) = 插入时取数据库当前时间；
+  // @updatedAt = 每次 update 由 Prisma Client 自动刷新为当前时间（不建 DB trigger）
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  // 关系字段：只存在于 Prisma 层，不落列，靠下面两个参数接线 ——
+  //   fields: [resourceId]        本表的外键标量列（上面定义的那个）
+  //   references: [id]            对方表（Resource）被引用的列
+  // Resource? 的 ? 必须与 resourceId 的 ? 一致：标量可空 ⇔ 关系可空（P1012）
+  // onDelete: Cascade = 资源被物理删除时，附件行跟着删（DB 层级联）
+  resource Resource? @relation("ResourceFiles", fields: [resourceId], references: [id], onDelete: Cascade)
+  // "FileUploader" 是关系名：User 表既有 creator 又有 uploader 等多重关系时，
+  // 必须两侧同名配对，Prisma 才知道这对 fields/references 接的是哪一头
+  uploader User      @relation("FileUploader", fields: [uploadedBy], references: [id])
+
+  // 表级属性（双 @@，作用于整张表）：
+  // @@index = 建二级索引加速查询；括号里是列组合，顺序有讲究（最左前缀）
+  @@index([tenantId, status]) // 租户内列表 / pending 清理
+  @@index([tenantId, deletedAt]) // 配额统计口径
+  @@index([resourceId]) // 资源附件列表
+  // @@map("files") = model File → 表名 files（蛇形复数，同 @map 的表级版）
+  @@map("files")
 }
 
 // ─────────────────────────────────────────────────────────────

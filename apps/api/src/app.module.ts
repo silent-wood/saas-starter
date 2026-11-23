@@ -18,6 +18,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor.ts';
 import { RolesGuard } from './common/guards/roles.guard.ts';
 import { MembersModule } from './modules/members/members.module.ts';
 import { QueueModule } from './common/queue/queue.module.ts';
+import { FilesModule } from './modules/files/files.module.ts';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { QueueModule } from './common/queue/queue.module.ts';
     MembersModule,
     // 异步任务队列（08 方案）：REDIS_URL 缺失时整体降级，不影响启动
     QueueModule,
+    FilesModule,
   ],
   providers: [
     // 全局守卫注册在这里，而**不是** app.useGlobalGuards(new JwtAuthGuard())：

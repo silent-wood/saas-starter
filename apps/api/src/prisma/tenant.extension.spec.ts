@@ -122,4 +122,12 @@ describe('applyTenantScope 隔离规则', () => {
 
     expect(passthrough).toHaveBeenCalledWith({ where: { id: 'r1' } });
   });
+
+  it('File 在白名单内时 create 自动注入 tenantId、findUnique的where被合并 tenantId', async () => {
+    await applyTenantScope({
+      model: 'File',
+      args: { where: { id: 'r1' } },
+      query: passthrough,
+    });
+  });
 });

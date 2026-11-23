@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Req,
   Res,
@@ -14,7 +15,7 @@ import { AuthService } from './auth.service.ts';
 import { ConfigService } from '@nestjs/config';
 import { Public } from '../../common/decorators/public.decorator.ts';
 import {
-  ERROR_CODES,
+  type AvatarPatchInput,
   type ForgotPasswordInput,
   type ForgotPasswordResult,
   type LoginInput,
@@ -27,7 +28,9 @@ import {
   type ResetPasswordInput,
   type ResetPasswordResult,
   type VerifyEmailInput,
+  ERROR_CODES,
   VerifyEmailResult,
+  avatarPatchSchema,
   forgotPasswordSchema,
   loginSchema,
   registerSchema,
@@ -182,6 +185,15 @@ export class AuthController {
     // clearCookie 的 path 必须与下发时完全一致，否则浏览器认为「不是同一个 cookie」，删不掉
     res.clearCookie(REFRESH_COOKIE, { path: REFRESH_COOKIE_PATH });
     return { ok: true };
+  }
+
+  @Patch('me/avatat')
+  // 不标 @Roles（登录用户即可）；无 :id 入口，天然按 token sub 定位
+  updateAvatar(
+    @Body({ schema: avatarPatchSchema }) body: AvatarPatchInput,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<MeResult> {
+    return this.authService.updateAvatar(req.user.sub, body.avatarUrl);
   }
 
   /**

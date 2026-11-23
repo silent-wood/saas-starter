@@ -1,0 +1,98 @@
+import * as z from 'zod';
+
+// 白名单敞亮
+export const FILE_PURPOSES = ['avatar', 'logo', 'attachment'] as const;
+export type FilePurpose = (typeof FILE_PURPOSES)[number];
+
+/** avatar / logo 允许的图片 mime */
+export const IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const;
+
+/** attachment  允许的额外mime */
+export const ATTACHMENT_EXTRA_MIMES = [
+  'application/pdf',
+  'text/plain',
+  'application/zip',
+  'text/csv',
+];
+export const ATTACHMENT_MIMES = [...IMAGE_MIMES, ...ATTACHMENT_EXTRA_MIMES];
+
+/** 但文件上线 10MB */
+export const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+// 入参契约
+/**
+ * POST /file/presign 入参
+ * mimeType 先按普通 string 收
+ */
+export const filePresignSchema = z
+  .object({
+    purpose: z.enum(FILE_PURPOSES, { error: '文件类型不合法' }),
+    originalName: z.string().trim().min(1).max(255),
+    mimeType: z.string().max(100),
+    sizeBytes: z.number().int().min(1).max(MAX_FILE_SIZE, '文件大小不能超过10M'),
+    /** attachment 必填（service 校验资源归属，契约层只表达「有没有」） */
+    resourceId: z.string().min(1).optional(),
+  })
+  .superRefine((v, ctx) => {
+    const allowed = v.purpose === 'attachment' ? ATTACHMENT_MIMES : IMAGE_MIMES;
+    if (!(allowed as readonly string[]).includes(v.mimeType)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['mimeType'],
+        message: '不支持的文件类型',
+      });
+    }
+    if (v.purpose === 'attachment' && !v.resourceId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['resourceId'],
+        message: '附件必须归属资源',
+      });
+    }
+  });
+
+export type FilePresignInput = z.infer<typeof filePresignSchema>;
+
+/** POST /resources/:id/attachments 入参： 把已presign的文件绑定到资源 */
+export const attachmentBindSchema = z.object({
+  fileId: z.string().min(1),
+});
+export type AttachmentBingInput = z.infer<typeof attachmentBindSchema>;
+
+/**
+ * PATCH /auth/me/avatar 入参：null = 清除头像
+ */
+export const avatarPatchSchema = z.object({
+  avatarUrl: z.string().max(500).nullable(),
+});
+export type AvatarPatchInput = z.infer<typeof avatarPatchSchema>;
+
+// 出参契约
+/** presign 结果 */
+export const filePresignResultSchema = z.object({
+  fileId: z.string(),
+  /** 形如 t/{tenantId}/{fileId}{ext}；本地模式 uploads/{objectKey} */
+  objectKey: z.string(),
+  /** COS 模式：预签名 PUT 绝对地址（10 分钟）；本地模式：相对路径 /api/v1/files/local-upload?key=... */
+  uploadUrl: z.string(),
+});
+export type FilePresignResult = z.infer<typeof filePresignResultSchema>;
+
+/**
+ * 问价员数据 confirm 出参 / 附件列表项
+ *
+ */
+export const fileMetaSchema = z.object({
+  id: z.string(),
+  url: z.string().nullable(),
+  originalName: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number().int(),
+});
+export type FileMeta = z.input<typeof fileMetaSchema>;
+
+/** 附件绑定结果：返回资源当前附件列表（仅 ready 且未软删） */
+export const attachmentListResultSchema = z.object({
+  attachments: z.array(fileMetaSchema),
+});
+export type AttachmentListResult = z.infer<typeof attachmentListResultSchema>;
