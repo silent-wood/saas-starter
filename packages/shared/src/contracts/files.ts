@@ -19,6 +19,12 @@ export const ATTACHMENT_MIMES = [...IMAGE_MIMES, ...ATTACHMENT_EXTRA_MIMES];
 /** 单文件上限 1MB（cos 桶演示限制，2026-12 拍板；分片上传为 10 号方案） */
 export const MAX_FILE_SIZE = 1 * 1024 * 1024;
 
+/** 分片阈值：> 此大小走分片（10 号方案 B：前端分片 → 后端接收 → 后端直传 COS） */
+export const MULTIPART_THRESHOLD = 256 * 1024;
+
+/** 前端分片并发路数 */
+export const MULTIPART_CONCURRENCY = 3;
+
 // 入参契约
 /**
  * POST /file/presign 入参
@@ -104,3 +110,41 @@ export const downloadTicketSchema = z.object({
   url: z.string().min(1),
 });
 export type DownloadTicket = z.infer<typeof downloadTicketSchema>;
+
+// 分片上传契约（10 号方案一期：前端模块先行；后端端点属二期）
+/**
+ * POST /files/multipart/init 入参
+ * 仅 attachment（必带 resourceId，资源归属校验在 service）；avatar/logo 不需要分片
+ * 有效区间：MULTIPART_THRESHOLD < sizeBytes <= MAX_FILE_SIZE
+ */
+export const multipartInitSchema = z.object({
+  purpose: z.literal('attachment'),
+  originalName: z.string().trim().min(1).max(255),
+  mimeType: z.string().max(100),
+  sizeBytes: z
+    .number()
+    .int()
+    .min(MULTIPART_THRESHOLD + 1, '小于分片阈值的文件走单次直传')
+    .max(MAX_FILE_SIZE, '文件大小不能超过 1MB'),
+  resourceId: z.string().min(1),
+});
+export type MultipartInitInput = z.infer<typeof multipartInitSchema>;
+
+/** init 出参：片大小与总片数由服务端裁定（B 方案下不受 COS 每片 ≥1MiB 约束） */
+export const multipartInitResultSchema = z.object({
+  fileId: z.string(),
+  chunkSize: z.number().int().min(1),
+  totalParts: z.number().int().min(1),
+});
+export type MultipartInitResult = z.infer<typeof multipartInitResultSchema>;
+
+/** PUT /files/multipart/:fileId/chunks/:partNumber 出参（raw body，octet-stream） */
+export const chunkAckSchema = z.object({ ok: z.literal(true) });
+
+/** POST /files/multipart/:fileId/complete 入参 */
+export const multipartCompleteSchema = z.object({
+  totalParts: z.number().int().min(1),
+});
+
+/** POST /files/multipart/:fileId/abort 出参（complete 出参复用 fileMetaSchema） */
+export const multipartAbortResultSchema = z.object({ ok: z.literal(true) });

@@ -50,6 +50,9 @@ export const ERROR_CODES = {
   FILE_NOT_FOUND: 'FILE_NOT_FOUND',
   FILE_NOT_UPLOAD: 'FILE_NOT_UPLOAD',
   STORAGE_NOT_CONFIGURED: 'STORAGE_NOT_CONFIGURED',
+  // 分片上传（10 号方案，二期后端使用）：会话不存在 / complete 时分片未收齐
+  MULTIPART_NOT_FOUND: 'MULTIPART_NOT_FOUND',
+  MULTIPART_INCOMPLETE: 'MULTIPART_INCOMPLETE',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
