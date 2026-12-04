@@ -34,10 +34,11 @@ export class CosStorage extends StorageAdapter {
         accessKeyId: config.secretId,
         secretAccessKey: config.secretKey,
       },
-      forcePathStyle: true,
+      forcePathStyle: false,
     });
-    // 规范地址仅用于日志排查，不出现在任何响应里（方案 v1.1 §4.3-2）
-    this.canonicalBase = `${config.endpoint.replace(/^https?:\/\//, '')}/${config.bucket}`;
+    // 规范地址仅用于日志排查，不出现在任何响应里（方案 v1.1 §4.3-2）。
+    // COS 只认虚拟主机风格域名（路径风格会 403 PathStyleDomainForbidden），故为 bucket.endpoint 形态
+    this.canonicalBase = `${config.bucket}.${config.endpoint.replace(/^https?:\/\//, '')}`;
   }
 
   async presignPut(objectKey: string, expiresInSeconds: number): Promise<string> {

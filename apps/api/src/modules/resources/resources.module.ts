@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ResourcesController } from './resources.controller.ts';
 import { TrashController } from './trash.controller.ts';
 import { ResourcesService } from './resources.service.ts';
+import { StorageModule } from '../../common/storage/storage.module.ts';
 
 /**
  * 资源域。两个控制器挂同一个 service：
@@ -13,8 +14,12 @@ import { ResourcesService } from './resources.service.ts';
  * 这里不 import PrismaModule：它是 @Global 模块，PRISMA provider 全局可见。
  * 反过来，若在多个模块里重复 imports，会各自实例化一次 PrismaClient，
  * 连接池数量翻倍且扩展注册互相覆盖。
+ *
+ * StorageModule 显式 import（与 FilesModule 同款纪律）：service 在软删/恢复/
+ * 物理删除时联动附件对象，需要 STORAGE 令牌注入。
  */
 @Module({
+  imports: [StorageModule],
   controllers: [ResourcesController, TrashController],
   providers: [ResourcesService],
 })

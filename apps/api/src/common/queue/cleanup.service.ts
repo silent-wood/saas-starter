@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import { PRISMA } from '../../prisma/prisma.module.ts';
+import { STORAGE, StorageAdapter } from '../storage/storage.service.ts';
+import { PENDING_FILE_TTL_DAYS } from '../../modules/files/files.service.ts';
 
 /**
  * 各类数据的保留期（天），与《数据库设计与数据字典》及 08 方案 AC-03~07 同源。
@@ -22,6 +24,8 @@ export interface CleanupResult {
   emailTokens: number;
   refreshTokens: number;
   auditLogs: number;
+  pendingFiles: number;
+  resourceFiles: number;
 }
 
 /**
@@ -36,11 +40,49 @@ export interface CleanupResult {
 export class CleanupService {
   private readonly logger = new Logger(CleanupService.name);
 
-  constructor(@Inject(PRISMA) private readonly prisma: ExtendedPrismaClient) {}
+  constructor(
+    @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
+    @Inject(STORAGE) private readonly storage: StorageAdapter,
+  ) {}
 
   async run(): Promise<CleanupResult> {
     const now = Date.now();
     const cutoff = (days: number) => new Date(now - days * 24 * 60 * 60 * 1000);
+
+    const stalePending = await this.prisma.file.findMany({
+      where: { status: 'pending', createdAt: { lt: cutoff(PENDING_FILE_TTL_DAYS) } },
+      select: { id: true, objectKey: true },
+    });
+
+    for (const f of stalePending) {
+      await this.storage.deleteObject(f.objectKey).catch(() => undefined);
+    }
+    const pendingFiles = stalePending.length
+      ? (
+          await this.prisma.file.deleteMany({
+            where: { id: { in: stalePending.map((f) => f.id) } },
+          })
+        ).count
+      : 0;
+
+    const expiredResources = await this.prisma.resource.findMany({
+      where: { deletedAt: { lt: cutoff(RETENTION_DAYS.trash) } },
+      select: { id: true },
+    });
+
+    const expiredIds = expiredResources.map((r) => r.id);
+    let resourceFiles = 0;
+    if (expiredIds.length > 0) {
+      const attrs = await this.prisma.file.findMany({
+        where: { resourceId: { in: expiredIds } },
+        select: { id: true, objectKey: true },
+      });
+      for (const attr of attrs) {
+        await this.storage.deleteObject(attr.objectKey).catch(() => undefined);
+      }
+      resourceFiles = attrs.length;
+      await this.prisma.file.deleteMany({ where: { resourceId: { in: expiredIds } } });
+    }
 
     // 各表一次 deleteMany，天然幂等：job 重试重复执行不会多删（08 方案 §2.3）
     const resources = await this.prisma.resource.deleteMany({
@@ -66,6 +108,8 @@ export class CleanupService {
       emailTokens: emailTokens.count,
       refreshTokens: refreshTokens.count,
       auditLogs: auditLogs.count,
+      pendingFiles,
+      resourceFiles,
     };
     // 自动清理无操作者、不写 audit_logs（AC-08），留痕靠这条计数日志
     this.logger.log(

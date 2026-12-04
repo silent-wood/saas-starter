@@ -187,7 +187,7 @@ export class AuthController {
     return { ok: true };
   }
 
-  @Patch('me/avatat')
+  @Patch('me/avatar')
   // 不标 @Roles（登录用户即可）；无 :id 入口，天然按 token sub 定位
   updateAvatar(
     @Body({ schema: avatarPatchSchema }) body: AvatarPatchInput,

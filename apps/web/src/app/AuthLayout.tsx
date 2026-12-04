@@ -14,7 +14,7 @@
  */
 import { BellOutlined, SearchOutlined } from '@ant-design/icons';
 import { ProLayout } from '@ant-design/pro-components';
-import { Badge, Breadcrumb, Input, Space, Tooltip } from 'antd';
+import { Badge, Breadcrumb, Input, Space, Spin, Tooltip } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
@@ -24,6 +24,7 @@ import { appRoot, routeTree } from '@/app/routes/scan';
 import { UserMenu } from '@/components/UserMenu';
 import { usePermission } from '@/hooks/usePermission';
 import { resourceApi } from '@/shared/api/resource';
+import { useTenantStore } from '@/stores/tenant';
 import { COLOR } from '@/theme/tokens';
 import { useTenantRouting } from './useTenantRouting';
 
@@ -47,7 +48,18 @@ export function AuthLayout({ showTopBar = true }: AuthLayoutProps) {
   useTenantRouting();
   const navigate = useNavigate();
   const location = useLocation();
-  const { can } = usePermission();
+  const { can, ready } = usePermission();
+  /**
+   * 租户未落定前不渲染子页面。
+   *
+   * `useTenantRouting` 要等 `GET /tenants` 回来才能判断 localStorage 恢复的
+   * `currentTenantId` 是否仍然有效；在此之前渲染 `<Outlet />`，业务页会立即
+   * 用「可能已失效」的租户 id 发请求——失效时每个页面白吃一次 403
+   * `TENANT_MISMATCH`，登录首屏（资源列表）最明显。等 `tenantsLoaded` 再放行，
+   * 子页面拿到的必然是已校验的租户。注意 hooks 顺序不能变：早退只放在 return，
+   * 不放在 hook 调用之间。
+   */
+  const tenantsLoaded = useTenantStore((s) => s.tenantsLoaded);
   const [keyword, setKeyword] = useState('');
   // 受控折叠：收起时 logo 区只留 logo，展开才带「SaaS Starter」文字
   const [collapsed, setCollapsed] = useState(false);
@@ -68,7 +80,8 @@ export function AuthLayout({ showTopBar = true }: AuthLayoutProps) {
   const { data: detailData } = useQuery({
     queryKey: ['resource', detailId],
     queryFn: () => resourceApi.detail(detailId as string),
-    enabled: Boolean(detailId),
+    // ready 之前发出去的详情请求会带未校验的租户头（与上方早退同一理由）
+    enabled: Boolean(detailId) && ready,
     retry: false,
     staleTime: 30_000,
   });
@@ -122,6 +135,16 @@ export function AuthLayout({ showTopBar = true }: AuthLayoutProps) {
       </Space>
     </header>
   );
+
+  // 租户落定前只渲染居中 loading：isError 分支（列表取失败）在 useTenantRouting 里
+  // 也会 setTenants([]) 置 ready，不会卡死在这里；无租户用户随后被导向 /select-tenant
+  if (!ready) {
+    return (
+      <div className="flex h-screen items-center justify-center">
+        <Spin size="large" />
+      </div>
+    );
+  }
 
   return (
     <ProLayout

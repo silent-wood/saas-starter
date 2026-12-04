@@ -11,7 +11,6 @@ import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import {
   AttachmentListResult,
   ERROR_CODES,
-  FileMeta,
   ResourceCreateInput,
   ResourceDetail,
   ResourceUpdateInput,
@@ -23,6 +22,7 @@ import {
 } from '@saas/shared';
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { STORAGE, StorageAdapter } from '../../common/storage/storage.service.ts';
+import { toMeta } from '../files/files.service.ts';
 
 /**
  * 资源域数据访问。
@@ -70,7 +70,14 @@ const ATTACHMENTS_INCLUDE = {
   files: {
     where: { status: 'ready', deletedAt: null },
     orderBy: { createdAt: 'asc' as const },
-    select: { id: true, url: true, originalName: true, mimeType: true, sizeBytes: true },
+    select: {
+      id: true,
+      url: true,
+      originalName: true,
+      mimeType: true,
+      sizeBytes: true,
+      createdAt: true,
+    },
   },
 } as const;
 
@@ -283,15 +290,15 @@ export class ResourcesService {
     if (!row) throw notFound('该资源不在回收站中');
 
     // 先清理附件对象
-    const attachments = await this.prisma.file.findMany({
+    const attrs = await this.prisma.file.findMany({
       where: { resourceId: id },
       select: { id: true, objectKey: true },
     });
-    for (const att of attachments) {
+    for (const attr of attrs) {
       try {
-        await this.storage.deleteObject(att.objectKey);
+        await this.storage.deleteObject(attr.objectKey);
       } catch (error) {
-        this.logger?.error?.(`purge 对象删除失败 key=${att.objectKey}`, error as Error);
+        this.logger?.error?.(`purge 对象删除失败 key=${attr.objectKey}`, error as Error);
       }
     }
     await this.prisma.$transaction([
@@ -343,9 +350,16 @@ export class ResourcesService {
     const rows = await this.prisma.file.findMany({
       where: { resourceId, status: 'ready', deletedAt: null },
       orderBy: { createdAt: 'asc' },
-      select: { id: true, url: true, originalName: true, mimeType: true, sizeBytes: true },
+      select: {
+        id: true,
+        url: true,
+        originalName: true,
+        mimeType: true,
+        sizeBytes: true,
+        createdAt: true,
+      },
     });
-    return { attachments: rows };
+    return { attachments: rows.map(toMeta) };
   }
 }
 
@@ -362,8 +376,19 @@ function notFound(message = '资源不存在或已被删除'): NotFoundException
   return new NotFoundException({ code: ERROR_CODES.RESOURCE_NOT_FOUND, message });
 }
 
-function toDetailItem(row: ResourceRow & { files: FileMeta[] }): ResourceDetail {
-  return { ...toItem(row), attachments: row.files };
+function toDetailItem(
+  row: ResourceRow & {
+    files: {
+      id: string;
+      url: string | null;
+      originalName: string;
+      mimeType: string;
+      sizeBytes: number;
+      createdAt: Date;
+    }[];
+  },
+): ResourceDetail {
+  return { ...toItem(row), attachments: row.files.map(toMeta) };
 }
 
 /** DB 行 → 接口出参。Date 转 ISO 字符串在 HTTP 序列化时本来也会发生，显式转是为了统一类型 */

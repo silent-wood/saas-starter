@@ -16,8 +16,8 @@ export const ATTACHMENT_EXTRA_MIMES = [
 ];
 export const ATTACHMENT_MIMES = [...IMAGE_MIMES, ...ATTACHMENT_EXTRA_MIMES];
 
-/** 但文件上线 10MB */
-export const MAX_FILE_SIZE = 10 * 1024 * 1024;
+/** 单文件上限 1MB（cos 桶演示限制，2026-12 拍板；分片上传为 10 号方案） */
+export const MAX_FILE_SIZE = 1 * 1024 * 1024;
 
 // 入参契约
 /**
@@ -29,7 +29,7 @@ export const filePresignSchema = z
     purpose: z.enum(FILE_PURPOSES, { error: '文件类型不合法' }),
     originalName: z.string().trim().min(1).max(255),
     mimeType: z.string().max(100),
-    sizeBytes: z.number().int().min(1).max(MAX_FILE_SIZE, '文件大小不能超过10M'),
+    sizeBytes: z.number().int().min(1).max(MAX_FILE_SIZE, '文件大小不能超过 1MB'),
     /** attachment 必填（service 校验资源归属，契约层只表达「有没有」） */
     resourceId: z.string().min(1).optional(),
   })
@@ -88,6 +88,7 @@ export const fileMetaSchema = z.object({
   originalName: z.string(),
   mimeType: z.string(),
   sizeBytes: z.number().int(),
+  createdAt: z.string(),
 });
 export type FileMeta = z.input<typeof fileMetaSchema>;
 
@@ -96,3 +97,10 @@ export const attachmentListResultSchema = z.object({
   attachments: z.array(fileMetaSchema),
 });
 export type AttachmentListResult = z.infer<typeof attachmentListResultSchema>;
+
+/** 下载票据：cos = 预签名直连地址（前端裸 fetch）；local = 本地流式端点相对路径（走鉴权实例） */
+export const downloadTicketSchema = z.object({
+  kind: z.enum(['cos', 'local']),
+  url: z.string().min(1),
+});
+export type DownloadTicket = z.infer<typeof downloadTicketSchema>;

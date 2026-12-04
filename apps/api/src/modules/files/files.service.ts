@@ -160,6 +160,30 @@ export class FilesService {
     };
   }
 
+  /**
+   * 下载票据（前端两步下载的第一步）。COS 模式给预签名 GET 地址、前端直接 fetch，
+   * 不再走 302——Chrome 跟随跨域重定向时会剥掉 Origin 头，COS 按 Origin 回显 ACAO，
+   * 无 Origin 即不回 CORS 头，响应必被浏览器拦截。直连是普通跨域请求（自带 Origin），
+   * 与上传直传同构。本地模式仍走流式端点（api 自带 CORS，无此问题）。
+   */
+  async getDownloadUrl(fileId: string): Promise<{ kind: 'cos' | 'local'; url: string }> {
+    const row = await this.prisma.file.findFirst({
+      where: { id: fileId, status: 'ready', deletedAt: null },
+    });
+    if (!row) throw fileNotFound();
+    if (this.storage.mode === 'cos') {
+      // 对象已被云侧清掉（如配额到期）→ 与「文件不存在」同语义 404
+      const head = await this.headOrThrow(row.objectKey);
+      if (!head) throw fileNotFound();
+      return {
+        kind: 'cos',
+        url: await this.storage.presignGet(row.objectKey, PRESIGN_TTL_SECONDS),
+      };
+    }
+    // 相对路径由前端拼到 API_BASE 上，经鉴权实例取流
+    return { kind: 'local', url: `/files/${fileId}/download` };
+  }
+
   /** 删除（AC-08）：先删对象（失败仅告警）再删行——与方案 §4.3-5 同序。controller 已限 owner/admin */
   async remove(fileId: string): Promise<void> {
     const row = await this.prisma.file.findFirst({
@@ -198,12 +222,13 @@ export class FilesService {
   }
 }
 
-function toMeta(row: {
+export function toMeta(row: {
   id: string;
   url: string | null;
   originalName: string;
   mimeType: string;
   sizeBytes: number;
+  createdAt: Date;
 }): FileMeta {
   return {
     id: row.id,
@@ -211,6 +236,7 @@ function toMeta(row: {
     originalName: row.originalName,
     mimeType: row.mimeType,
     sizeBytes: row.sizeBytes,
+    createdAt: row.createdAt.toISOString(),
   };
 }
 

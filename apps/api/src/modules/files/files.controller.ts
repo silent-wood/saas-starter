@@ -33,6 +33,7 @@ export class FilesController {
   ) {}
 
   @Post('presign')
+  // presign 是唯一写前入口，单独收紧到 20 次/分钟
   @Throttle({ default: { limit: 20, ttl: 60000 } })
   presign(
     @Body({ schema: filePresignSchema }) body: FilePresignInput,
@@ -51,7 +52,9 @@ export class FilesController {
     const f = await this.files.download(id);
     res.setHeader('Content-Type', f.mimeType);
     if (f.kind === 'redirect') {
-      res.redirect(f.url); // 浏览器直连 COS，api 不代理流量
+      // ⚠️ 前端已改走 :id/download-url 两步直连（302 在 Chrome 跨域重定向时会剥 Origin
+      // 导致 CORS 失败）。此分支仅为兼容保留，勿在前端新增调用。
+      res.redirect(f.url);
       return;
     }
     const local = this.storage as LocalStorage;
@@ -63,6 +66,16 @@ export class FilesController {
       `attachment; filename*=UTF-8''${encodeURIComponent(f.originalName)}`,
     );
     stream.pipe(res);
+  }
+
+  /**
+   * 下载两步走的第一步：发下载票据。COS 模式返回预签名地址让前端直连（302 在 Chrome
+   * 上会因跨域重定向剥 Origin 导致 CORS 失败，见 service.getDownloadUrl 注释）；
+   * 本地模式返回流式端点相对路径。走信封，前端 request() 解包。
+   */
+  @Get(':id/download-url')
+  getDownloadUrl(@Param('id') id: string): Promise<{ kind: 'cos' | 'local'; url: string }> {
+    return this.files.getDownloadUrl(id);
   }
 
   @Delete(':id')

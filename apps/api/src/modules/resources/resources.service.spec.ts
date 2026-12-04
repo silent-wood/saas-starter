@@ -41,6 +41,8 @@ describe('ResourcesService', () => {
     deletedAt: null,
     deletedBy: null,
     deleter: null,
+    // detail 走 ATTACHMENTS_INCLUDE 会带出 files；本 spec 不测附件内容，给空数组即可
+    files: [],
   };
 
   beforeEach(async () => {

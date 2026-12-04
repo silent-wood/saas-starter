@@ -21,5 +21,8 @@ import { LocalStorage } from './local.storage.ts';
       },
     },
   ],
+  // 不导出的话 STORAGE 是本模块私有 provider，import 本模块的消费方
+  // （FilesModule / ResourcesModule）注入时会报 UnknownDependenciesException
+  exports: [STORAGE],
 })
 export class StorageModule {}

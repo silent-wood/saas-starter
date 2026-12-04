@@ -32,6 +32,7 @@ const item = {
   createdByName: '李顺',
   createdAt: '2026-11-09T00:00:00.000Z',
   updatedAt: '2026-11-09T00:00:00.000Z',
+  attachments: [],
 };
 
 function renderPage() {
