@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Readable } from 'node:stream';
 
 /**
  * 存储适配器接口（09 方案 §4.3-1）。COS 与本地磁盘各一个实现，
@@ -21,6 +22,9 @@ export abstract class StorageAdapter {
   abstract deleteObject(objectKey: string): Promise<void>;
   /** 读取对象内容（本地模式 download 用；COS 模式不实现，恒抛错） */
   abstract readFile(objectKey: string): Promise<Buffer>;
+  /** 流式写入完整对象（10 号方案 §5.3）。contentLength 由调用方传入（= sizeBytes），
+   *  COS 传流时必须显式给长度；本地实现写完后按它核对，语义对齐 */
+  abstract putStream(objectKey: string, body: Readable, contentLength: number): Promise<void>;
 }
 
 export const STORAGE = Symbol('STORAGE');

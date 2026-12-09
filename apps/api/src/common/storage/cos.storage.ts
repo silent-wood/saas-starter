@@ -9,6 +9,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Injectable, Logger } from '@nestjs/common';
 import { StorageAdapter } from './storage.service.ts';
+import { Readable } from 'node:stream';
 
 @Injectable()
 export class CosStorage extends StorageAdapter {
@@ -85,5 +86,17 @@ export class CosStorage extends StorageAdapter {
   async readFile(): Promise<Buffer> {
     // COS 模式下载走 302 直连，api 不读内容（US-04：不占 api 带宽）
     throw new Error('readFile 仅本地存储模式可用');
+  }
+
+  async putStream(objectKey: string, body: Readable, contentLength: number): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.config.bucket,
+        Key: objectKey,
+        Body: body,
+        ContentLength: contentLength,
+      }),
+    );
+    this.logger.debug(`对象已上传 ${this.canonicalBase}/${objectKey} ${contentLength}B`);
   }
 }

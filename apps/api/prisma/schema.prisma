@@ -386,6 +386,12 @@ model File {
   // 必须两侧同名配对，Prisma 才知道这对 fields/references 接的是哪一头
   uploader User      @relation("FileUploader", fields: [uploadedBy], references: [id])
 
+  // ── 分片上传（10 号方案二期）：两列都非 null 即「分片会话」行
+  // 单片大小（字节），服务端裁定（B 方案片大小自定，不受 COS 每片 ≥1MiB 约束）
+  chunkSize   Int?    @map("chunk_size")
+  // 总片数 = ceil(sizeBytes / chunkSize)。complete 收齐校验与清理扫描都靠它
+  totalParts  Int?    @map("total_parts")
+
   // 表级属性（双 @@，作用于整张表）：
   // @@index = 建二级索引加速查询；括号里是列组合，顺序有讲究（最左前缀）
   @@index([tenantId, status]) // 租户内列表 / pending 清理

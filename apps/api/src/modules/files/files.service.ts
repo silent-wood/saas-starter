@@ -1,10 +1,27 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { PRISMA } from '../../prisma/prisma.module.ts';
 import { STORAGE, StorageAdapter } from '../../common/storage/storage.service.ts';
-import { ERROR_CODES, FileMeta, FilePresignInput } from '@saas/shared';
+import {
+  ERROR_CODES,
+  FileMeta,
+  FilePresignInput,
+  MULTIPART_THRESHOLD,
+  MultipartInitInput,
+  MultipartInitResult,
+} from '@saas/shared';
 import { type ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { tenantContext } from '../../prisma/tenant.extension.ts';
+import { listParts, removeSession, writePart } from './chunk-store.ts';
+import { sequentialPartStream } from './sequential-part-stream.ts';
+import { Readable } from 'node:stream';
 
 /** presign / 预签名读写 URL 有效期（方案 AC-03/06：10 分钟） */
 export const PRESIGN_TTL_SECONDS = 600;
@@ -210,7 +227,192 @@ export class FilesService {
       });
     }
   }
-  /** 本地上传端点（AC-13 配套）：只认 pending 行的 objectKey，防任意路径写入 */
+  /** 扩展名：优先 originalName 的合法后缀（且 mime 能映射），否则按 mime 兜底——同 presign 规则 */
+  private resolveExt(originalName: string, mimeType: string): string {
+    const nameExt = /\.[a-z0-9]{1,10}$/i.exec(originalName)?.[0].toLocaleLowerCase();
+    return nameExt && MIME_EXT[mimeType] ? nameExt : (MIME_EXT[mimeType] ?? '');
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 分片上传四步（10 号方案二期 §5.2）。与单 PUT 的关系：
+  // presign/localUpload 管「一次传完」，本组方法管「分而治之」，互不侵入。
+  // ─────────────────────────────────────────────────────────
+  /**
+   * init（分片第 1 步）：建「分片会话」。与 presign 的分工：
+   * presign 管「一次传完」的单 PUT，init 管「分而治之」——两者最终都落 pending 行。
+   *
+   * 流程：资源归属校验（同 presign AC-04，跨租户/软删资源与不存在同一 404）
+   *   → 事务建分片会话行（chunkSize/totalParts 非 null 即分片行，status 不加枚举）
+   *   → 回执片参数。
+   *
+   * 片大小/片数由服务端裁定（前端传什么都不影响）：防止恶意片号与超大单片；
+   * totalParts = ceil(sizeBytes / chunkSize)，complete 收齐校验与清理扫描都靠它。
+   */
+  async initMultipart(input: MultipartInitInput, userId: string): Promise<MultipartInitResult> {
+    const resource = await this.prisma.resource.findFirst({
+      where: { id: input.resourceId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!resource) {
+      throw new NotFoundException({
+        code: ERROR_CODES.RESOURCE_NOT_FOUND,
+        message: '资源不存在',
+      });
+    }
+    const chunkSize = MULTIPART_THRESHOLD; // 片大小服务端裁定，前端不自定
+    const totalParts = Math.ceil(input.sizeBytes / chunkSize);
+    const ext = this.resolveExt(input.originalName, input.mimeType);
+
+    // 与 presign 同款两段式事务：objectKey 需要 fileId 参与拼接，先 create（占位）
+    // 再 update 补真实 key，同一事务保证失败不残留脏行
+    const row = await this.prisma.$transaction(async (tx) => {
+      const data = {
+        purpose: input.purpose,
+        uploadedBy: userId,
+        objectKey: `pending/${Date.now()}`,
+        originalName: input.originalName,
+        mimeType: input.mimeType,
+        sizeBytes: input.sizeBytes,
+        resourceId: input.resourceId,
+        chunkSize,
+        totalParts,
+      } satisfies Omit<Prisma.FileUncheckedCreateInput, 'tenantId'>;
+      const created = await tx.file.create({
+        data: data as Prisma.FileUncheckedCreateInput,
+        select: { id: true },
+      });
+      const objectKey = `t/${tenantContext.getStore()?.tenantId}/${created.id}${ext}`;
+      const updated = await tx.file.update({
+        where: { id: created.id },
+        data: { objectKey },
+        select: { id: true },
+      });
+      return updated;
+    });
+    return { fileId: row.id, chunkSize, totalParts };
+  }
+
+  /**
+   * 收片（分片第 2 步）：PUT /multipart/:fileId/chunks/:partNumber 的落点。
+   * 09 坑 2「防任意路径写入」的分片翻版——三重校验顺序固定，任一不过直接拒收：
+   *
+   *   ① 会话校验：行不存在 / 已 ready / 非分片行统一 404 MULTIPART_NOT_FOUND，
+   *      不区分具体原因（不泄露会话状态）；租户隔离由 Prisma 扩展自动注入
+   *   ② 片号校验：partNumber ∈ [1, totalParts]，越界同 404
+   *   ③ 片大小校验：body.length ≤ chunkSize，超限 422（调用方切片错误的信号）。
+   *      与 express.raw 的 413 语义分开：raw 层拦「请求体超中间件上限」，
+   *      这里拦「业务上超过单片上限」
+   *
+   * 全部通过 → writePart 落临时目录（同片号覆盖写 = 幂等）。
+   */
+  async uploadChunk(fileId: string, partNumber: number, body: Buffer): Promise<void> {
+    const row = await this.prisma.file.findFirst({
+      where: { id: fileId, deletedAt: null },
+    });
+    // 行不存在 / 已 ready / 非分片行，统一同语义 404，不泄露会话状态
+    if (!row || row.status !== 'pending' || row.chunkSize == null) throw multipartNotFound();
+    if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > (row.totalParts ?? 0)) {
+      throw multipartNotFound();
+    }
+    // 末片允许小于 chunkSize，但任何片不允许超过——超限是调用方切片错误的信号
+    if (body.length > row.chunkSize) {
+      throw new HttpException(
+        {
+          code: ERROR_CODES.VALIDATION_FAILED,
+          message: `分片大小超限，最大 ${row.chunkSize} B`,
+        },
+        400,
+      );
+    }
+    await writePart(fileId, partNumber, body);
+  }
+
+  /**
+   * 合并（分片第 3 步）：前端报「全部片已到」后的收口动作。
+   *
+   * 核对走「目录实存」而非 HEAD——分片会话在合并前根本没有完整对象可查，
+   * 与单 PUT 的 confirm（HEAD 核对）是本质差异。顺序：
+   *
+   *   ① 幂等：已 ready 直接回元数据（complete 重放不产生第二次合并）
+   *   ② 会话/片数校验：非 pending 分片行或 totalParts 不符 → 404（无效会话）
+   *   ③ 收齐校验：实存片号覆盖 [1, totalParts] 且累计字节 = sizeBytes；
+   *      不符 → 400 MULTIPART_INCOMPLETE，会话与目录保留，补传后可重试
+   *   ④ 流式合并：sequentialPartStream 按片序拼接 → putStream
+   *      （local 写盘 / COS PutObject），全程不整文件进内存
+   *   ⑤ 落定：删临时目录 → ready + url（与 confirm 同格式）→ 回 FileMeta
+   */
+  async completeMultipart(fileId: string, totalParts: number): Promise<FileMeta> {
+    const row = await this.prisma.file.findFirst({
+      where: { id: fileId, deletedAt: null },
+    });
+    if (!row) throw multipartNotFound();
+    // 幂等：已 ready 直接返回元数据
+    if (row.status === 'ready') return toMeta(row);
+    if (row.status !== 'pending' || row.chunkSize == null) throw multipartNotFound();
+
+    // 片数不符按无效会话处理
+    if (totalParts !== row.totalParts) throw multipartNotFound();
+
+    // ③ 收齐校验：expected = [1..totalParts] 全部实存 + 实存总字节与声明一致。
+    // 总字节是比「片数齐」更强的约束——能抓住「片内容被截断」类异常
+    const session = await listParts(fileId);
+    const expected = Array.from({ length: row.totalParts! }, (_, i) => i + 1);
+    const collected = expected.every(
+      (n) => session.partNumbers.includes(n) && session.totalBytes === row.sizeBytes,
+    );
+
+    if (!collected) {
+      throw new BadRequestException({
+        code: ERROR_CODES.MULTIPART_INCOMPLETE,
+        message: '分片未全部上传，请补传缺失分片后重试',
+      });
+    }
+    // ④ 流式合并：session.paths 已按片号升序。顺序拼接不可乱——乱序合并出的
+    // 对象字节错位且无法事后察觉（demo 材料要求随机字节正是为了暴露这一点）
+    let stream: Readable;
+    try {
+      stream = sequentialPartStream(session.paths);
+      await this.storage.putStream(row.objectKey, stream, row.sizeBytes);
+    } catch (err) {
+      this.logger.error(`分片合并失败 fileId=${fileId} key=${row.objectKey}`, err as Error);
+      throw new BadRequestException({
+        code: ERROR_CODES.STORAGE_NOT_CONFIGURED,
+        message: '存储服务暂不可用',
+      });
+    }
+
+    // ⑤ 合并成功才清理临时区（失败保留，供重试）。合并不包 $transaction：
+    // putStream 是外部 IO，塞进事务会把 DB 连接占死（手册坑清单）
+    await removeSession(fileId);
+    const url = `/api/v1/files/${row.id}/download`; // 站内下载相对路径
+    const updated = await this.prisma.file.update({
+      where: { id: row.id },
+      data: { status: 'ready', url },
+    });
+    return toMeta(updated);
+  }
+
+  /**
+   * abort（分片第 4 步）：丢弃会话——前端失败/取消的收尾，语义上是「反向 init」。
+   * 先删本地临时目录再删行：行是会话的唯一登记，删行后即使目录清理失败，
+   * 残留目录也归清理任务兜底；顺序反了会短暂出现「有行无目录」的空会话。
+   * 幂等：重复 abort 第二次命中「会话不存在」404。
+   */
+  async abortMultipart(fileId: string): Promise<void> {
+    const row = await this.prisma.file.findFirst({
+      where: { id: fileId, deletedAt: null },
+    });
+    if (!row || row.status !== 'pending' || row.chunkSize == null) throw multipartNotFound();
+    await removeSession(fileId);
+    await this.prisma.file.delete({ where: { id: row.id } });
+  }
+
+  /**
+   * 本地上传端点（AC-13 配套，单 PUT 的收片落点）：只认 pending 行登记过的
+   * objectKey——query 里的 key 必须与 DB 行精确匹配，伪造 key / 路径穿越在这里
+   * 被拒（LocalStorage.resolve 还有二次防御）。COS 模式下端点整体 404：
+   * COS 模式的上传走预签名直传，文件不经过 api。
+   */
   async localUpload(objectKey: string, body: Buffer): Promise<void> {
     if (this.storage.mode !== 'local') {
       throw new NotFoundException({ code: ERROR_CODES.FILE_NOT_FOUND, message: 'Not Found' });
@@ -242,4 +444,11 @@ export function toMeta(row: {
 
 function fileNotFound(): NotFoundException {
   return new NotFoundException({ code: ERROR_CODES.FILE_NOT_FOUND, message: '文件不存在' });
+}
+
+function multipartNotFound(): NotFoundException {
+  return new NotFoundException({
+    code: ERROR_CODES.MULTIPART_NOT_FOUND,
+    message: '分片会话不存在',
+  });
 }

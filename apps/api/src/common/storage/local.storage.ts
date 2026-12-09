@@ -2,7 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { StorageAdapter } from './storage.service.ts';
 import path from 'node:path';
 import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
 
 /**
  * 本地磁盘适配器（AC-13）：落 `.data/uploads/`，目录随仓库 gitignore。
@@ -26,8 +28,10 @@ export class LocalStorage extends StorageAdapter {
   }
 
   async presignPut(objectKey: string, expiresInSeconds: number): Promise<string> {
-    // 本地模式没有真正的签名：返回站内端点，鉴权与归属校验在端点里做（第 5 步 5.4）
-    return `/api/v1/files/local-upload?key=${encodeURIComponent(objectKey)}`;
+    // 本地模式没有真正的签名：返回站内端点，鉴权与归属校验在端点里做（第 5 步 5.4）。
+    // 路径不带 /api/v1 前缀——前端 raw 实例的 baseURL 已含该前缀，带了就是双前缀 404
+    // （与 getDownloadUrl 本地票据 /files/{id}/download 同一约定）
+    return `/files/local-upload?key=${encodeURIComponent(objectKey)}`;
   }
   async presignGet(): Promise<string> {
     throw new Error('本地存储的下载走流式返回，不使用预签名');
@@ -66,5 +70,23 @@ export class LocalStorage extends StorageAdapter {
     const resolved = this.resolve(objectKey);
     const s = await stat(resolved);
     return { stream: createReadStream(resolved), size: s.size };
+  }
+
+  async putStream(objectKey: string, body: Readable, contentLength: number): Promise<void> {
+    const resolved = this.resolve(objectKey);
+    await mkdir(path.dirname(resolved), { recursive: true });
+    await pipeline(body, createWriteStream(resolved));
+    const s = await stat(resolved);
+    if (s.size !== contentLength) {
+      throw new Error(`合并大小不符： 期望 ${contentLength} B, 实际 ${s.size}B`);
+    }
+    // const resolved = this.resolve(objectKey);
+    // await mkdir(path.dirname(resolved), { recursive: true });
+    // const writeStream = require('fs').createWriteStream(resolved);
+    // return new Promise((resolve, reject) => {
+    //   body.pipe(writeStream);
+    //   writeStream.on('finish', resolve);
+    //   writeStream.on('error', reject);
+    // });
   }
 }

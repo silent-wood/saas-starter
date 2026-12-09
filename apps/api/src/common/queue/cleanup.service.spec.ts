@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CleanupService, type CleanupResult } from './cleanup.service.ts';
 import { PENDING_FILE_TTL_DAYS } from '../../modules/files/files.service.ts';
+import { removeSession } from '../../modules/files/chunk-store.ts';
 import type { StorageAdapter } from '../storage/storage.service.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
+
+// mock 掉 chunk-store：分片分支的清理是文件系统操作，单测只断言「是否被调」
+vi.mock('../../modules/files/chunk-store.ts', () => ({
+  removeSession: vi.fn().mockResolvedValue(undefined),
+}));
 
 /** 固定「当前时刻」，让各 cutoff 的期望值可以精确断言 */
 const FIXED_NOW = new Date('2026-11-13T03:00:00+08:00').getTime();
@@ -85,7 +91,8 @@ describe('CleanupService', () => {
   it('孤儿 pending 文件：超 TTL 删行且先删对象（AC-12）', async () => {
     const prisma = buildPrisma();
     const { storage, service } = buildService(prisma);
-    prisma.file.findMany.mockResolvedValue([{ id: 'f_1', objectKey: 'k_1' }]);
+    // chunkSize 为 null 即单 PUT 残留：走 deleteObject 分支
+    prisma.file.findMany.mockResolvedValue([{ id: 'f_1', objectKey: 'k_1', chunkSize: null }]);
     prisma.file.deleteMany.mockResolvedValue({ count: 1 });
 
     const result = await service.run();
@@ -96,14 +103,29 @@ describe('CleanupService', () => {
       where: { id: { in: ['f_1'] } },
     });
     expect(result.pendingFiles).toBe(1);
-    // TTL 口径：pending 行的 createdAt < now - 1d（§10.1 新增①）
+    // TTL 口径：pending 行的 createdAt < now - 1d（§10.1 新增①）；select 带 chunkSize 供分支判断
     expect(prisma.file.findMany).toHaveBeenCalledWith({
       where: {
         status: 'pending',
         createdAt: { lt: new Date(FIXED_NOW - PENDING_FILE_TTL_DAYS * DAY_MS) },
       },
-      select: { id: true, objectKey: true },
+      select: { id: true, objectKey: true, chunkSize: true },
     });
+  });
+
+  it('分片会话残留：只删临时目录不调 deleteObject，计数进 multipartFiles', async () => {
+    const prisma = buildPrisma();
+    const { storage, service } = buildService(prisma);
+    // chunkSize 非 null 即分片会话：对象从未创建，清的是 .data/chunks 临时目录
+    prisma.file.findMany.mockResolvedValue([{ id: 'f_2', objectKey: 'k_4', chunkSize: 262144 }]);
+    prisma.file.deleteMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.run();
+
+    expect(removeSession).toHaveBeenCalledExactlyOnceWith('f_2');
+    expect(storage.deleteObject).not.toHaveBeenCalled();
+    expect(result.pendingFiles).toBe(1);
+    expect(result.multipartFiles).toBe(1);
   });
 
   it('到期资源：附件先删对象，行随资源一并清（AC-11）', async () => {
@@ -139,6 +161,7 @@ describe('CleanupService', () => {
       auditLogs: 4,
       pendingFiles: 0,
       resourceFiles: 0,
+      multipartFiles: 0,
     });
   });
 

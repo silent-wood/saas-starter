@@ -15,10 +15,10 @@
  */
 
 import { errorText } from '@/shared/api/errorText';
-import { fileApi, isUploadCanceled, uploadFile } from '@/shared/api/file';
+import { fileApi, isUploadCanceled, uploadFile, uploadFileMultipart } from '@/shared/api/file';
 import { resourceApi } from '@/shared/api/resource';
 import { InboxOutlined } from '@ant-design/icons';
-import { ATTACHMENT_MIMES, MAX_FILE_SIZE, type FileMeta } from '@saas/shared';
+import { ATTACHMENT_MIMES, MAX_FILE_SIZE, MULTIPART_THRESHOLD, type FileMeta } from '@saas/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Progress, Space, Table, Upload } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -72,7 +72,7 @@ export function ResourceAttachments({
   const startUpload = async (file: File) => {
     // 前端预校验与契约同源：超限/类型不对直接红字，不发任何请求
     if (file.size > MAX_FILE_SIZE) {
-      message.error(`「${file.name}」超过 1MB 上限`);
+      message.error(`「${file.name}」超过 10MB 上限`);
       return;
     }
     if (!(ATTACHMENT_MIMES as readonly string[]).includes(file.type)) {
@@ -84,12 +84,17 @@ export function ResourceAttachments({
     setTasks((ts) => [...ts, { uid, name: file.name, percent: 0, controller }]);
     try {
       // presign(attachment + resourceId) 已完成绑定，confirm 即落定，无需 bind 调用
-      await uploadFile(file, 'attachment', {
+      const uploadOpts = {
         resourceId,
         signal: controller.signal,
-        onProgress: (percent) =>
+        onProgress: (percent: number) =>
           setTasks((ts) => ts.map((t) => (t.uid === uid ? { ...t, percent } : t))),
-      });
+      };
+      if (file.size > MULTIPART_THRESHOLD) {
+        await uploadFileMultipart(file, 'attachment', uploadOpts);
+      } else {
+        await uploadFile(file, 'attachment', uploadOpts);
+      }
       message.success(`「${file.name}」已上传`);
       await refresh();
     } catch (err) {
@@ -172,7 +177,7 @@ export function ResourceAttachments({
     {
       title: '操作',
       key: 'actions',
-      width: 110,
+      width: 180,
       render: (_, item) => {
         const isDownloading = downloadingId === item.id;
         const isDeleting = deletingId === item.id;
@@ -206,7 +211,7 @@ export function ResourceAttachments({
           <InboxOutlined />
         </p>
         <p className="ant-upload-text">点击或拖拽文件到此处上传</p>
-        <p className="ant-upload-hint">单个文件不超过 1MB，支持图片 / PDF / TXT / CSV / ZIP</p>
+        <p className="ant-upload-hint">单个文件不超过 10MB，支持图片 / PDF / TXT / CSV / ZIP</p>
       </Upload.Dragger>
 
       {/* 上传中的行（进度 + 取消），完成后随 refresh 进入下方表格 */}

@@ -5,6 +5,7 @@ import {
   Get,
   Inject,
   Param,
+  ParseIntPipe,
   Post,
   Put,
   Query,
@@ -16,8 +17,12 @@ import { Throttle } from '@nestjs/throttler';
 import {
   FileMeta,
   filePresignSchema,
+  multipartInitSchema,
+  type MultipartInitInput,
+  type MultipartInitResult,
   type FilePresignInput,
   type FilePresignResult,
+  multipartCompleteSchema,
 } from '@saas/shared';
 import type { Response } from 'express';
 import { type AuthenticatedRequest } from '../../common/types/authenticated-request.ts';
@@ -40,6 +45,48 @@ export class FilesController {
     @Req() req: AuthenticatedRequest,
   ): Promise<FilePresignResult> {
     return this.files.presign(body, req.user.sub);
+  }
+
+  // ── 分片上传四端点（10 号方案二期）─────────────────────
+  // 前端时序：init → N× PUT chunks → complete；失败/取消走 abort。
+  // 与单 PUT 三步（presign → PUT → confirm）并存、互不侵入。
+  // 路由声明顺序沿用 local-upload 的纪律：字面量段（multipart/...）注册在
+  // ':id' 类动态路由之前，防 Express 顺序匹配把固定段吞成参数。
+  // init 是分片写前入口，与 presign 同收紧到 20次/分钟
+  @Post('multipart/init')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  initMultipart(
+    @Body({ schema: multipartInitSchema }) body: MultipartInitInput,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<MultipartInitResult> {
+    return this.files.initMultipart(body, req.user.sub);
+  }
+
+  // 单片 raw body: 走 setup-app 的express.raw(正则路径)， @Body() 直接收 Buffer
+  @Put('multipart/:fileId/chunks/:partNumber')
+  async uploadChunk(
+    @Param('fileId') fileId: string,
+    // 路径参数运行时恒为字符串，TS 标注不改变这一点——必须用 ParseIntPipe
+    // 转数字：非数字片号在此直接 400，不会漏进 service 的业务校验
+    @Param('partNumber', ParseIntPipe) partNumber: number,
+    @Body() body: Buffer,
+  ): Promise<{ ok: boolean }> {
+    await this.files.uploadChunk(fileId, partNumber, body);
+    return { ok: true };
+  }
+
+  @Post('multipart/:fileId/complete')
+  complete(
+    @Param('fileId') fileId: string,
+    @Body({ schema: multipartCompleteSchema }) body: { totalParts: number },
+  ): Promise<FileMeta> {
+    return this.files.completeMultipart(fileId, body.totalParts);
+  }
+
+  @Post('multipart/:fileId/abort')
+  async abort(@Param('fileId') fileId: string): Promise<{ ok: boolean }> {
+    await this.files.abortMultipart(fileId);
+    return { ok: true };
   }
 
   @Post(':id/confirm')

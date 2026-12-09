@@ -25,6 +25,7 @@ import {
   ATTACHMENT_MIMES,
   ERROR_CODES,
   MAX_FILE_SIZE,
+  MULTIPART_THRESHOLD,
   RESOURCE_CATEGORIES,
   RESOURCE_CATEGORY_OPTIONS,
 } from '@saas/shared';
@@ -33,7 +34,7 @@ import { usePermission } from '@/hooks/usePermission';
 import { errorText } from '@/shared/api/errorText';
 import type { ApiError } from '@/shared/api/client';
 import { resourceApi } from '@/shared/api/resource';
-import { isUploadCanceled, uploadFile } from '@/shared/api/file';
+import { isUploadCanceled, uploadFile, uploadFileMultipart } from '@/shared/api/file';
 import { ResourceAttachments } from './ResourceAttachments';
 
 export interface CreateModalProps {
@@ -122,7 +123,7 @@ export function CreateModal({ open, record, onClose, onSaved }: CreateModalProps
   const addFiles = (candidates: File[]) => {
     for (const file of candidates) {
       if (file.size > MAX_FILE_SIZE) {
-        message.error(`「${file.name}」超过 1MB 上限`);
+        message.error(`「${file.name}」超过 10MB 上限`);
         continue;
       }
       if (!(ATTACHMENT_MIMES as readonly string[]).includes(file.type)) {
@@ -170,13 +171,18 @@ export function CreateModal({ open, record, onClose, onSaved }: CreateModalProps
             for (const item of pendingFiles) {
               try {
                 // presign(attachment + resourceId) 已完成绑定，confirm 即落定
-                await uploadFile(item.file, 'attachment', {
+                const uploadOpts = {
                   resourceId: created.id,
-                  onProgress: (percent) =>
+                  onProgress: (percent: number) =>
                     setPendingFiles((fs) =>
                       fs.map((f) => (f.uid === item.uid ? { ...f, percent } : f)),
                     ),
-                });
+                };
+                if (item.file.size > MULTIPART_THRESHOLD) {
+                  await uploadFileMultipart(item.file, 'attachment', uploadOpts);
+                } else {
+                  await uploadFile(item.file, 'attachment', uploadOpts);
+                }
               } catch (err) {
                 // 取消与失败同样归入「未完成」：资源已创建，不回滚、不中断后续文件
                 if (!isUploadCanceled(err)) {
@@ -272,7 +278,7 @@ export function CreateModal({ open, record, onClose, onSaved }: CreateModalProps
               </p>
               <p className="ant-upload-text">点击或拖拽文件到此处添加附件</p>
               <p className="ant-upload-hint">
-                可不添加；单个文件不超过 1MB，支持图片 / PDF / TXT / CSV / ZIP
+                可不添加；单个文件不超过 10MB，支持图片 / PDF / TXT / CSV / ZIP
               </p>
             </Upload.Dragger>
 

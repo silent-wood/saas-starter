@@ -60,6 +60,13 @@ export function setupApp(app: INestApplication): INestApplication {
   });
 
   app.use('/api/v1/files/local-upload', express.raw({ type: '*/*', limit: '10mb' }));
+
+  // 分片单片是 raw body（octet-stream）。正则精确匹配 chunks——挂宽了会把
+  // init/complete/abort 的 JSON 也吞掉（手册坑清单：raw limit 413 与业务 422 语义不同）
+  app.use(
+    /^\/api\/v1\/files\/multipart\/[^/]+\/chunks\/[0-9]+$/,
+    express.raw({ type: '*/*', limit: '10mb' }),
+  );
   // Swagger：仅非生产开放
   if (config.get<string>('nodeEnv') !== 'production') {
     const doc = SwaggerModule.createDocument(

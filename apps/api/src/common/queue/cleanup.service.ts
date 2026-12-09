@@ -3,6 +3,7 @@ import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import { PRISMA } from '../../prisma/prisma.module.ts';
 import { STORAGE, StorageAdapter } from '../storage/storage.service.ts';
 import { PENDING_FILE_TTL_DAYS } from '../../modules/files/files.service.ts';
+import { removeSession } from '../../modules/files/chunk-store.ts';
 
 /**
  * 各类数据的保留期（天），与《数据库设计与数据字典》及 08 方案 AC-03~07 同源。
@@ -26,6 +27,8 @@ export interface CleanupResult {
   auditLogs: number;
   pendingFiles: number;
   resourceFiles: number;
+  /** 其中分片会话行数（清临时目录，不动存储对象） */
+  multipartFiles: number;
 }
 
 /**
@@ -51,11 +54,15 @@ export class CleanupService {
 
     const stalePending = await this.prisma.file.findMany({
       where: { status: 'pending', createdAt: { lt: cutoff(PENDING_FILE_TTL_DAYS) } },
-      select: { id: true, objectKey: true },
+      select: { id: true, objectKey: true, chunkSize: true },
     });
 
     for (const f of stalePending) {
-      await this.storage.deleteObject(f.objectKey).catch(() => undefined);
+      if (f.chunkSize != null) {
+        await removeSession(f.id).catch(() => undefined);
+      } else {
+        await this.storage.deleteObject(f.objectKey).catch(() => undefined);
+      }
     }
     const pendingFiles = stalePending.length
       ? (
@@ -110,11 +117,14 @@ export class CleanupService {
       auditLogs: auditLogs.count,
       pendingFiles,
       resourceFiles,
+      multipartFiles: stalePending.filter((f) => f.chunkSize != null).length,
     };
     // 自动清理无操作者、不写 audit_logs（AC-08），留痕靠这条计数日志
     this.logger.log(
       `到期数据清理完成：resources=${result.resources} emailTokens=${result.emailTokens} ` +
-        `refreshTokens=${result.refreshTokens} auditLogs=${result.auditLogs}`,
+        `refreshTokens=${result.refreshTokens} auditLogs=${result.auditLogs} ` +
+        `pendingFiles=${result.pendingFiles} resourceFiles=${result.resourceFiles} ` +
+        `multipartFiles=${result.multipartFiles}`,
     );
     return result;
   }
