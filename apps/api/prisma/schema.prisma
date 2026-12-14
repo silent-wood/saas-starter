@@ -67,6 +67,8 @@ model User {
   // 文件与反向关系
   uploadedFiles    File[]         @relation("FileUploader")
 
+  notificationPreference  NotificationPreference?
+
   @@map("users")
 }
 
@@ -399,6 +401,23 @@ model File {
   @@index([resourceId]) // 资源附件列表
   // @@map("files") = model File → 表名 files（蛇形复数，同 @map 的表级版）
   @@map("files")
+}
+
+model NotificationPreference {
+  id      String @id @default(cuid())
+  userId  String @unique @map("user_id")
+  emailSubscription   Boolean   @default(true)  @map("email_subscription")
+  emailMember         Boolean   @default(true)  @map("email_member")
+  emailSystem         Boolean   @default(true)  @map("email_system")
+  // 告警偏好：库中恒为 true（service 层归一），列保留以满足「安全告警不可关闭」的发送侧语义
+  emailAlert          Boolean   @default(true)  @map("email_alert")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
+
 }
 
 // ─────────────────────────────────────────────────────────────

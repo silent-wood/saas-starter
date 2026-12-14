@@ -27,3 +27,4 @@ export * from './contracts/resource.js';
 export * from './contracts/tenant.js';
 export * from './contracts/audit.js';
 export * from './contracts/files.js';
+export * from './contracts/settings.js';
