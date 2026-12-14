@@ -87,7 +87,7 @@ describe('资源 CRUD 与回收站 (e2e)', () => {
       .post('/api/v1/resources')
       .set('Authorization', `Bearer ${adminToken}`)
       .set('X-Tenant-Id', adminTenantId)
-      .send({ name: '需求清单', category: '文档', description: '季度汇总' })
+      .send({ name: '需求清单', category: 'doc', description: '季度汇总' })
       .expect(201);
 
     const id = created.body.data.id as string;
@@ -123,7 +123,7 @@ describe('资源 CRUD 与回收站 (e2e)', () => {
       .post('/api/v1/resources')
       .set('Authorization', `Bearer ${memberToken}`)
       .set('X-Tenant-Id', memberTenantId)
-      .send({ name: '越权写入', category: '文档' })
+      .send({ name: '越权写入', category: 'doc' })
       .expect(403)
       .expect(({ body }) => expect(body.error.code).toBe('ROLE_DENIED'));
 
@@ -139,7 +139,7 @@ describe('资源 CRUD 与回收站 (e2e)', () => {
       .post('/api/v1/resources')
       .set('Authorization', `Bearer ${adminToken}`)
       .set('X-Tenant-Id', adminTenantId)
-      .send({ name: 'A 租户资源', category: '文档' })
+      .send({ name: 'A 租户资源', category: 'doc' })
       .expect(201);
 
     await request(app.getHttpServer())
@@ -155,7 +155,7 @@ describe('资源 CRUD 与回收站 (e2e)', () => {
       .post('/api/v1/resources')
       .set('Authorization', `Bearer ${adminToken}`)
       .set('X-Tenant-Id', adminTenantId)
-      .send({ name: '待删除', category: '文档' })
+      .send({ name: '待删除', category: 'doc' })
       .expect(201);
 
     const id = created.body.data.id as string;

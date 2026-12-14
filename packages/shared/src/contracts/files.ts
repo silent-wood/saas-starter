@@ -16,8 +16,8 @@ export const ATTACHMENT_EXTRA_MIMES = [
 ];
 export const ATTACHMENT_MIMES = [...IMAGE_MIMES, ...ATTACHMENT_EXTRA_MIMES];
 
-/** 单文件上限 10MB（临时放宽：原 cos 桶演示限制 1MB，分片二期联调期间提高，联调完改回） */
-export const MAX_FILE_SIZE = 10 * 1024 * 1024;
+/** 单文件上限 1MB（cos 桶演示限制，09 §6 拍板；2026-12-09 分片联调结束改回） */
+export const MAX_FILE_SIZE = 1024 * 1024;
 
 /** 分片阈值：> 此大小走分片（10 号方案 B：前端分片 → 后端接收 → 后端直传 COS） */
 export const MULTIPART_THRESHOLD = 256 * 1024;
@@ -32,10 +32,14 @@ export const MULTIPART_CONCURRENCY = 3;
  */
 export const filePresignSchema = z
   .object({
+    /** 文件类型 */
     purpose: z.enum(FILE_PURPOSES, { error: '文件类型不合法' }),
+    /** 文件原始名称 */
     originalName: z.string().trim().min(1).max(255),
+    /** 文件类型 */
     mimeType: z.string().max(100),
-    sizeBytes: z.number().int().min(1).max(MAX_FILE_SIZE, '文件大小不能超过 10MB'),
+    /** 文件大小 */
+    sizeBytes: z.number().int().min(1).max(MAX_FILE_SIZE, '文件大小不能超过 1MB'),
     /** attachment 必填（service 校验资源归属，契约层只表达「有没有」） */
     resourceId: z.string().min(1).optional(),
   })
@@ -76,6 +80,7 @@ export type AvatarPatchInput = z.infer<typeof avatarPatchSchema>;
 // 出参契约
 /** presign 结果 */
 export const filePresignResultSchema = z.object({
+  /** 文件 ID */
   fileId: z.string(),
   /** 形如 t/{tenantId}/{fileId}{ext}；本地模式 uploads/{objectKey} */
   objectKey: z.string(),
@@ -89,11 +94,17 @@ export type FilePresignResult = z.infer<typeof filePresignResultSchema>;
  *
  */
 export const fileMetaSchema = z.object({
+  /** 文件 ID */
   id: z.string(),
+  /** 文件 URL */
   url: z.string().nullable(),
+  /** 文件原始名称 */
   originalName: z.string(),
+  /** 文件类型 */
   mimeType: z.string(),
+  /** 文件大小 */
   sizeBytes: z.number().int(),
+  /** 创建时间 */
   createdAt: z.string(),
 });
 export type FileMeta = z.input<typeof fileMetaSchema>;
@@ -118,22 +129,30 @@ export type DownloadTicket = z.infer<typeof downloadTicketSchema>;
  * 有效区间：MULTIPART_THRESHOLD < sizeBytes <= MAX_FILE_SIZE
  */
 export const multipartInitSchema = z.object({
+  /** 文件类型 */
   purpose: z.literal('attachment'),
+  /** 文件原始名称 */
   originalName: z.string().trim().min(1).max(255),
+  /** 文件类型 */
   mimeType: z.string().max(100),
+  /** 文件大小 */
   sizeBytes: z
     .number()
     .int()
     .min(MULTIPART_THRESHOLD + 1, '小于分片阈值的文件走单次直传')
-    .max(MAX_FILE_SIZE, '文件大小不能超过 10MB'),
+    .max(MAX_FILE_SIZE, '文件大小不能超过 1MB'),
+  /** 资源 ID */
   resourceId: z.string().min(1),
 });
 export type MultipartInitInput = z.infer<typeof multipartInitSchema>;
 
 /** init 出参：片大小与总片数由服务端裁定（B 方案下不受 COS 每片 ≥1MiB 约束） */
 export const multipartInitResultSchema = z.object({
+  /** 文件 ID */
   fileId: z.string(),
+  /** 片大小 */
   chunkSize: z.number().int().min(1),
+  /** 总片数 */
   totalParts: z.number().int().min(1),
 });
 export type MultipartInitResult = z.infer<typeof multipartInitResultSchema>;
@@ -148,3 +167,16 @@ export const multipartCompleteSchema = z.object({
 
 /** POST /files/multipart/:fileId/abort 出参（complete 出参复用 fileMetaSchema） */
 export const multipartAbortResultSchema = z.object({ ok: z.literal(true) });
+
+/** GET /files/multipart/:fileId/parts 出参：片参数以服务端为准，uploadedParts 取目录实存（升序） */
+export const multipartPartsResultSchema = z.object({
+  /** 片大小 */
+  chunkSize: z.number().int().min(1),
+  /** 总片数 */
+  totalParts: z.number().int().min(1),
+  /** 文件大小 */
+  sizeBytes: z.number().int().min(1),
+  /** 已上传片数 */
+  uploadedParts: z.array(z.number().int().min(1)),
+});
+export type MultipartPartsResult = z.infer<typeof multipartPartsResultSchema>;

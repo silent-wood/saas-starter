@@ -10,8 +10,8 @@
  * 上传即生效：presign(attachment + resourceId) 在 create 事务里已写归属，
  * confirm 后立即可见，不受弹窗「取消」影响——这是后端有意的设计。
  *
- * 设计稿前瞻项（§12.0 决策表）暂不实现：向量化状态列、>10MB 分片。
- * 表格结构留了扩展位，后续加列即可。
+ * 设计稿前瞻项（§12.0 决策表）暂不实现：向量化状态列（原「>10MB 分片」前瞻项
+ * 已随 10 号方案落地——>256KB 走分片，上限仍 1MB）。表格结构留了扩展位，后续加列即可。
  */
 
 import { errorText } from '@/shared/api/errorText';
@@ -72,7 +72,7 @@ export function ResourceAttachments({
   const startUpload = async (file: File) => {
     // 前端预校验与契约同源：超限/类型不对直接红字，不发任何请求
     if (file.size > MAX_FILE_SIZE) {
-      message.error(`「${file.name}」超过 10MB 上限`);
+      message.error(`「${file.name}」超过 1MB 上限`);
       return;
     }
     if (!(ATTACHMENT_MIMES as readonly string[]).includes(file.type)) {
@@ -211,7 +211,7 @@ export function ResourceAttachments({
           <InboxOutlined />
         </p>
         <p className="ant-upload-text">点击或拖拽文件到此处上传</p>
-        <p className="ant-upload-hint">单个文件不超过 10MB，支持图片 / PDF / TXT / CSV / ZIP</p>
+        <p className="ant-upload-hint">单个文件不超过 1MB，支持图片 / PDF / TXT / CSV / ZIP</p>
       </Upload.Dragger>
 
       {/* 上传中的行（进度 + 取消），完成后随 refresh 进入下方表格 */}

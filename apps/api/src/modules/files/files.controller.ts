@@ -23,6 +23,7 @@ import {
   type FilePresignInput,
   type FilePresignResult,
   multipartCompleteSchema,
+  MultipartPartsResult,
 } from '@saas/shared';
 import type { Response } from 'express';
 import { type AuthenticatedRequest } from '../../common/types/authenticated-request.ts';
@@ -73,6 +74,11 @@ export class FilesController {
   ): Promise<{ ok: boolean }> {
     await this.files.uploadChunk(fileId, partNumber, body);
     return { ok: true };
+  }
+
+  @Get('multipart/:fileId/parts')
+  getMultipartParts(@Param('fileId') fileId: string): Promise<MultipartPartsResult> {
+    return this.files.getMultipartParts(fileId);
   }
 
   @Post('multipart/:fileId/complete')

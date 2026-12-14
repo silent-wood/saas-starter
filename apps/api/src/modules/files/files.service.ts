@@ -15,6 +15,7 @@ import {
   MULTIPART_THRESHOLD,
   MultipartInitInput,
   MultipartInitResult,
+  MultipartPartsResult,
 } from '@saas/shared';
 import { type ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import type { Prisma } from '../../generated/prisma/client.ts';
@@ -325,6 +326,26 @@ export class FilesService {
       );
     }
     await writePart(fileId, partNumber, body);
+  }
+
+  /**
+   * 断点续传：GET /multipart/:fileId/parts 的落点。纯只读，不落 DB。
+   * 会话校验与 uploadChunk 同口径——行不存在 / 已ready / 非分片行 统一404
+   * 不泄漏会话状态； uploadedParts 以 .data/chunks/{fileId}/ 目录实存为准
+   */
+  async getMultipartParts(fileId: string): Promise<MultipartPartsResult> {
+    const row = await this.prisma.file.findFirst({
+      where: { id: fileId, deletedAt: null },
+    });
+    if (!row) throw multipartNotFound();
+    if (row.status !== 'pending' || row.chunkSize == null) throw multipartNotFound();
+    const { partNumbers } = await listParts(fileId);
+    return {
+      chunkSize: row.chunkSize,
+      totalParts: row.totalParts!,
+      uploadedParts: partNumbers,
+      sizeBytes: row.sizeBytes,
+    };
   }
 
   /**

@@ -123,7 +123,7 @@ export function CreateModal({ open, record, onClose, onSaved }: CreateModalProps
   const addFiles = (candidates: File[]) => {
     for (const file of candidates) {
       if (file.size > MAX_FILE_SIZE) {
-        message.error(`「${file.name}」超过 10MB 上限`);
+        message.error(`「${file.name}」超过 1MB 上限`);
         continue;
       }
       if (!(ATTACHMENT_MIMES as readonly string[]).includes(file.type)) {
@@ -278,7 +278,7 @@ export function CreateModal({ open, record, onClose, onSaved }: CreateModalProps
               </p>
               <p className="ant-upload-text">点击或拖拽文件到此处添加附件</p>
               <p className="ant-upload-hint">
-                可不添加；单个文件不超过 10MB，支持图片 / PDF / TXT / CSV / ZIP
+                可不添加；单个文件不超过 1MB，支持图片 / PDF / TXT / CSV / ZIP
               </p>
             </Upload.Dragger>
 
