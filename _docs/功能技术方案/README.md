@@ -129,7 +129,9 @@
 | 06 | RBAC 与审计 | 已实现 | v1.3 | v1.1 无新增接口（机制层）；v1.2 新增 `GET /audit-logs`（仅 owner/admin，按租户过滤）；v1.3 契约补 `actorRole`（写入时快照） |
 | 07 | 资源 CRUD + 回收站 | 已确认 | v1.5 | GET/POST /resources、GET/PATCH/DELETE /resources/:id、GET /trash、POST /trash/:id/restore、DELETE /trash/:id |
 | 08 | 异步任务队列 | 已实现 | v1.2 | 无新增接口（机制层）：BullMQ + Redis 队列基建，回收站/令牌/审计到期清理 |
-| 09 | 文件存储 | 已确认 | v1.1 | POST /files/presign、POST /files/:id/confirm、GET /files/:id/download、DELETE /files/:id、POST /resources/:id/attachments、PATCH /auth/me/avatar；实施步骤见 [`09-实施步骤.md`](./09-实施步骤.md) |
+| 09 | 文件存储 | 已实现 | v1.4 | POST /files/presign、POST /files/:id/confirm、GET /files/:id/download、DELETE /files/:id、POST /resources/:id/attachments、PATCH /auth/me/avatar；实施步骤见 [`09-实施步骤.md`](./09-实施步骤.md) |
+| 10 | 大文件分片上传 | 已实现 | v1.2 | POST /files/multipart/init、PUT /files/multipart/:fileId/chunks/:partNumber、POST /files/multipart/:fileId/complete、POST /files/multipart/:fileId/abort、GET /files/multipart/:fileId/parts（v1.2 断点续传）；实施步骤见 [`10-实施步骤.md`](./10-实施步骤.md) |
+| 11 | 通知偏好 | 已实现 | v1.0 | GET/PUT /settings/notification-preferences |
 
 > 编号按《01-注册与登录》§1.3 的规划序列固定，**不等于落地顺序**。06 提前于 04/05 落地，是为了让后面所有业务接口都能直接用上角色判定与审计留痕，避免先写接口再回头补权限。
 >
