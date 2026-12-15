@@ -13,13 +13,15 @@ import { MemoryRouter } from 'react-router';
 import { App as AntdApp } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useTenantStore } from '@/stores/tenant';
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: (selector: (s: { user: unknown }) => unknown) =>
     selector({ user: { id: 'u_1', name: '陈明', avatarUrl: null } }),
 }));
 vi.mock('@/hooks/usePermission', () => ({
-  usePermission: () => ({ can: () => true, role: 'owner' }),
+  // ready 必须给 true：布局现在等 ready 才渲染 ProLayout（见 AuthLayout 内注释）
+  usePermission: () => ({ can: () => true, role: 'owner', ready: true }),
 }));
 vi.mock('@/hooks/useLogout', () => ({ useLogout: () => vi.fn() }));
 vi.mock('./useTenantRouting', () => ({ useTenantRouting: () => undefined }));
@@ -42,6 +44,20 @@ function renderLayout(props: { showTopBar?: boolean } = {}, initialEntries: stri
 describe('AuthLayout 布局（side + 顶栏横带）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // 布局现在等租户落定（tenantsLoaded）才渲染 ProLayout，测试必须预置就绪状态
+    useTenantStore.setState({
+      tenants: [
+        {
+          id: 't_1',
+          name: '星河科技',
+          role: 'owner',
+          status: 'active',
+          lastActiveAt: null,
+        },
+      ],
+      currentTenantId: 't_1',
+      tenantsLoaded: true,
+    });
   });
 
   it('侧栏渲染 logo + 标题与菜单（占位菜单不再 disabled）', async () => {

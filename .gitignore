@@ -8,6 +8,7 @@ coverage/
 !.env.example
 .DS_Store
 .vscode
+.data/
 
 # 工作日志（本地过程记录，不入库）
 .workbuddy/
@@ -31,3 +32,4 @@ skills-lock.json
 packages/shared/src/*.js
 packages/shared/src/*.d.ts
 packages/shared/src/*.js.map
+

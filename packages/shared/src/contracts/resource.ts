@@ -4,6 +4,7 @@
 // 会让 `z.infer` 整体退化成 any，且被 skipLibCheck 静默吞掉。
 import * as z from 'zod';
 import { RESOURCE_CATEGORIES } from '../resource-categories.js';
+import { fileMetaSchema } from './files.js';
 
 // ─────────────────────────────────────────────────────────────
 // 入参契约
@@ -198,3 +199,13 @@ export const trashListResultSchema = z.object({
 });
 
 export type TrashListResult = z.infer<typeof trashListResultSchema>;
+
+/**
+ * 资源详情（GET /resources/:id），在列表项基础上补 attachments
+ * 列表接口不返回福建
+ */
+export const resourceDetailSchema = resourceItemSchema.extend({
+  /** 仅 status=ready 且未软删的附件，按创建时间正序 */
+  attachments: z.array(fileMetaSchema),
+});
+export type ResourceDetail = z.infer<typeof resourceDetailSchema>;

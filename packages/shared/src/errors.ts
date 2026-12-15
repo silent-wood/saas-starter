@@ -45,6 +45,14 @@ export const ERROR_CODES = {
   // 资源族：资源不存在，或存在但不属于当前租户。
   // 跨租户访问统一返回它而非 TENANT_MISMATCH，避免暴露"这个 id 真实存在"（见 TSD §4.x 错误提示表）
   RESOURCE_NOT_FOUND: 'RESOURCE_NOT_FOUND',
+
+  // 文件
+  FILE_NOT_FOUND: 'FILE_NOT_FOUND',
+  FILE_NOT_UPLOAD: 'FILE_NOT_UPLOAD',
+  STORAGE_NOT_CONFIGURED: 'STORAGE_NOT_CONFIGURED',
+  // 分片上传（10 号方案，二期后端使用）：会话不存在 / complete 时分片未收齐
+  MULTIPART_NOT_FOUND: 'MULTIPART_NOT_FOUND',
+  MULTIPART_INCOMPLETE: 'MULTIPART_INCOMPLETE',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

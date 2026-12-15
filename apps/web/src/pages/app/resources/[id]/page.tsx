@@ -7,7 +7,7 @@
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { PageContainer, ProDescriptions } from '@ant-design/pro-components';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Result, Spin } from 'antd';
+import { App, Button, Card, Result, Space, Spin } from 'antd';
 import { resourceCategoryLabel } from '@saas/shared';
 import type { ResourceItem } from '@saas/shared';
 import dayjs from 'dayjs';
@@ -17,6 +17,7 @@ import { usePermission } from '@/hooks/usePermission';
 import { errorText } from '@/shared/api/errorText';
 import { resourceApi } from '@/shared/api/resource';
 import { CreateModal } from '../CreateModal';
+import { ResourceAttachments } from '../ResourceAttachments';
 
 export default function ResourceDetail() {
   const { id } = useParams<{ id: string }>();
@@ -75,56 +76,76 @@ export default function ResourceDetail() {
   }
 
   return (
-    <PageContainer
-      title={data.name}
-      extra={
-        can('resource.write') && [
-          <Button key="edit" icon={<EditOutlined />} onClick={() => setEditOpen(true)}>
-            编辑
-          </Button>,
-          <Button key="delete" danger icon={<DeleteOutlined />} onClick={() => confirmDelete(data)}>
-            删除
-          </Button>,
-        ]
-      }
-    >
-      <ProDescriptions<ResourceItem>
-        column={2}
-        dataSource={data}
-        size="large"
-        bordered
-        columns={[
-          {
-            title: '分类',
-            dataIndex: 'category',
-            span: 1,
-            render: (_, record) => resourceCategoryLabel(record.category),
-          },
-          {
-            title: '创建人',
-            dataIndex: 'createdByName',
-            span: 1,
-            render: (_, record) => record.createdByName ?? '已注销用户',
-          },
-          {
-            title: '创建时间',
-            dataIndex: 'createdAt',
-            span: 1,
-            render: (_, record) => dayjs(record.createdAt).format('YYYY-MM-DD HH:mm'),
-          },
-          {
-            title: '更新时间',
-            dataIndex: 'updatedAt',
-            span: 1,
-            render: (_, record) => dayjs(record.updatedAt).format('YYYY-MM-DD HH:mm'),
-          },
-          {
-            title: '描述',
-            dataIndex: 'description',
-            span: 2,
-            render: (_, record) => record.description ?? '-',
-          },
-        ]}
+    <PageContainer title={false} breadcrumb={undefined}>
+      {/* antd Card 的 cssinjs 样式未分层，resetComponent 的 margin:0 会压过
+          @layer utilities 里的 .my-4——外距必须挂在普通 div 上，不能放
+          classNames.root（未分层样式恒胜任何 @layer 内容，与特异性无关） */}
+      <div className="my-4">
+        <Card
+          title={data.name}
+          extra={
+            can('resource.write') && (
+              <Space>
+                <Button key="edit" icon={<EditOutlined />} onClick={() => setEditOpen(true)}>
+                  编辑
+                </Button>
+                <Button
+                  key="delete"
+                  danger
+                  icon={<DeleteOutlined />}
+                  onClick={() => confirmDelete(data)}
+                >
+                  删除
+                </Button>
+              </Space>
+            )
+          }
+        >
+          <ProDescriptions<ResourceItem>
+            column={2}
+            dataSource={data}
+            size="large"
+            bordered
+            columns={[
+              {
+                title: '分类',
+                dataIndex: 'category',
+                span: 1,
+                render: (_, record) => resourceCategoryLabel(record.category),
+              },
+              {
+                title: '创建人',
+                dataIndex: 'createdByName',
+                span: 1,
+                render: (_, record) => record.createdByName ?? '已注销用户',
+              },
+              {
+                title: '创建时间',
+                dataIndex: 'createdAt',
+                span: 1,
+                render: (_, record) => dayjs(record.createdAt).format('YYYY-MM-DD HH:mm'),
+              },
+              {
+                title: '更新时间',
+                dataIndex: 'updatedAt',
+                span: 1,
+                render: (_, record) => dayjs(record.updatedAt).format('YYYY-MM-DD HH:mm'),
+              },
+              {
+                title: '描述',
+                dataIndex: 'description',
+                span: 2,
+                render: (_, record) => record.description ?? '-',
+              },
+            ]}
+          />
+        </Card>
+      </div>
+
+      <ResourceAttachments
+        resourceId={id as string}
+        canDelete={can('resource.write')}
+        variant="card"
       />
       <CreateModal
         open={editOpen}

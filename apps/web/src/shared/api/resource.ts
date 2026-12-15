@@ -12,6 +12,7 @@ import type {
   ResourceQuery,
   ResourceUpdateInput,
   TrashListResult,
+  ResourceDetail,
 } from '@saas/shared';
 import { api } from './client';
 
@@ -19,7 +20,7 @@ export const resourceApi = {
   /** GET /resources 分页列表，支持 q / category 过滤 */
   list: (params: Partial<ResourceQuery>) => api.get<ResourceListResult>('/resources', { params }),
   /** GET /resources/:id 详情；软删记录后端按 404 RESOURCE_NOT_FOUND 返回 */
-  detail: (id: string) => api.get<ResourceItem>(`/resources/${id}`),
+  detail: (id: string) => api.get<ResourceDetail>(`/resources/${id}`),
   /** POST /resources 新建；tenantId / createdBy 由后端注入，请求体不含 */
   create: (data: ResourceCreateInput) => api.post<ResourceItem>('/resources', data),
   /** PATCH /resources/:id 更新，允许空对象（幂等空更新） */

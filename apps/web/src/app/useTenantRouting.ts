@@ -1,6 +1,6 @@
 import { listTenants } from '@/shared/api/tenants';
 import { useTenantStore } from '@/stores/tenant';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { App } from 'antd';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
@@ -25,6 +25,7 @@ import { useNavigate } from 'react-router';
 export function useTenantRouting() {
   const navigate = useNavigate();
   const { message } = App.useApp();
+  const queryClient = useQueryClient();
   const { data, isError } = useQuery({ queryKey: ['tenants'], queryFn: listTenants });
   const current = useTenantStore((s) => s.currentTenantId);
 
@@ -64,7 +65,22 @@ export function useTenantRouting() {
 
     const valid = current !== null && items.some((t) => t.id === current);
     if (!valid) {
+      /**
+       * 落定新租户后必须清一轮业务缓存（与 useSwitchTenant 同一套顺序，理由也一样）：
+       *
+       * 落定前业务页可能已经带着旧租户（localStorage 恢复的失效 id）或空上下文发出过
+       * 请求——前者 403 `TENANT_MISMATCH`，后者 403 缺租户头。拦截器会把失败缓存删掉，
+       * 但资源列表这类「活跃查询」被删后会立刻用当时的 store 重发：若此刻 `currentTenantId`
+       * 还是 null，重发仍然失败，之后 setCurrent 落定了正确的 id 却没有任何机制再触发
+       * 第三次取数 —— 用户就卡在报错页，只能手动刷新。
+       *
+       * 所以这里与切换租户同构：先取消在途（丢弃旧租户的响应），setCurrent 让后续请求
+       * 立即带上正确头，再 remove 业务缓存（保留 ['tenants']，列表刚取完没必要重取），
+       * 让挂载中的业务查询用新租户自动重发。
+       */
       store.setCurrent(items[0].id);
+      void queryClient.cancelQueries();
+      queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'tenants' });
       // 还有别的团队可去：直接落到最近使用的那个，并说明切换原因
       if (removed) message.info(`你已不在原团队中，已切换到「${items[0].name}」`);
     }

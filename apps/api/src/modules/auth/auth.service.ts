@@ -662,6 +662,15 @@ export class AuthService {
 
     return { id: invite.id };
   }
+
+  async updateAvatar(userId: string, avatarUrl: string | null): Promise<MeResult> {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { avatarUrl },
+    });
+    return this.me(userId);
+  }
+
   /**
    * Prisma 的 P2002 = 唯一约束冲突。按结构判断而不是 instanceof：
    * 生成客户端的错误类路径随 Prisma 版本变化，结构判断更耐用

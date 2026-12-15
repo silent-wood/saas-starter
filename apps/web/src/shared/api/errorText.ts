@@ -12,6 +12,10 @@ const ERROR_TEXT: Record<string, string> = {
   [ERROR_CODES.RESOURCE_NOT_FOUND]: '资源不存在或已被删除',
   [ERROR_CODES.TENANT_MISMATCH]: '无权访问该租户，请重新选择',
   [ERROR_CODES.INTERNAL_ERROR]: '服务异常，请稍后重试',
+  [ERROR_CODES.FILE_NOT_FOUND]: '文件不存在或已被删除',
+  [ERROR_CODES.FILE_NOT_UPLOAD]: '上传未完成，请重试',
+  [ERROR_CODES.STORAGE_NOT_CONFIGURED]: '存储服务暂不可用，请稍后重试',
+  [ERROR_CODES.CONFLICT]: '文件已被其他资源使用',
 };
 
 /** 兜底文案：未知错误统一口径，不把原始 message 直出给用户 */

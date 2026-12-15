@@ -1,9 +1,13 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { ResourcesService } from './resources.service.ts';
 import {
+  attachmentBindSchema,
+  type AttachmentBingInput,
+  AttachmentListResult,
   AUDIT_ACTIONS,
   type ResourceCreateInput,
   resourceCreateSchema,
+  ResourceDetail,
   type ResourceItem,
   type ResourceListResult,
   type ResourceQuery,
@@ -64,6 +68,15 @@ export class ResourcesController {
     // tenantId 同理，由 tenant.extension 在 Prisma 层自动注入，这里完全不出现。
   }
 
+  @Post(':id/attachments')
+  // 不标 @Roles：member 可以为资源传附件
+  bindAttachment(
+    @Param('id') id: string,
+    @Body({ schema: attachmentBindSchema }) body: AttachmentBingInput,
+  ): Promise<AttachmentListResult> {
+    return this.resources.bindAttachment(id, body.fileId);
+  }
+
   @Patch(':id')
   // PATCH /api/v1/resources/:id —— 局部更新，只改传入的字段。
   // 用 PATCH 而不是 PUT：PUT 语义是整体替换，未传字段应被清空，
@@ -92,7 +105,7 @@ export class ResourcesController {
   // 本来就不会命中 :id）。但以后若新增静态路由（如 GET /resources/export），
   // 必须写在 ':id' 之前，否则 'export' 会被当成一个 id 匹配进来。
   // 同样不标 @Roles：member 可读。
-  detail(@Param('id') id: string): Promise<ResourceItem> {
+  detail(@Param('id') id: string): Promise<ResourceDetail> {
     return this.resources.detail(id);
     // 详情与列表共用 toItem 映射，字段完全一致（含 createdBy / createdByName），
     // 前端可以把列表行直接当详情用，减少一次请求。
