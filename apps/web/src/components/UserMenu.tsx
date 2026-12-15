@@ -13,9 +13,10 @@
  * 下拉里永远看不到自己在哪个团队。此时降级为不可点的展示项（无二级、无切换）。
  */
 import { CheckOutlined, LogoutOutlined, TeamOutlined } from '@ant-design/icons';
-import { App, Avatar, Dropdown, type MenuProps } from 'antd';
+import { App, Dropdown, type MenuProps } from 'antd';
 import { useRef, useState, type CSSProperties } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { UserAvatar } from '@/components/UserAvatar';
 import { ROLE_LABEL } from '@/constants/role';
 import { useLogout } from '@/hooks/useLogout';
 import { tenantLanding, useSwitchTenant } from '@/hooks/useSwitchTenant';
@@ -158,13 +159,8 @@ export function UserMenu() {
         type="button"
         className="flex h-8 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1.5 hover:bg-primary-bg"
       >
-        <Avatar
-          src={user?.avatarUrl ?? undefined}
-          size={28}
-          style={{ backgroundColor: COLOR.primary, color: COLOR.surface, flexShrink: 0 }}
-        >
-          {user?.name?.[0] ?? '?'}
-        </Avatar>
+        {/* avatarUrl 是站内相对路径，裸 img src 加载不了（无鉴权头）——必须走 UserAvatar 的 blob 下载 */}
+        <UserAvatar url={user?.avatarUrl} name={user?.name} size={28} />
         <span
           className="max-w-[100px] truncate text-sm leading-[22px]"
           style={{ color: COLOR.ink2 }}

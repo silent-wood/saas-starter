@@ -1,6 +1,5 @@
-import { fileApi } from '@/shared/api/file';
 import { COLOR } from '@/theme/tokens';
-import { useQuery } from '@tanstack/react-query';
+import { useFileBlobUrl } from '@/shared/hooks/useFileBlobUrl';
 import { Avatar } from 'antd';
 
 export function UserAvatar({
@@ -12,16 +11,7 @@ export function UserAvatar({
   name?: string;
   size?: number;
 }) {
-  const fileId = url?.match(/\/files\/([^/]+)\/download/)?.[1];
-  const { data: blobUrl } = useQuery({
-    queryKey: ['avatar-blob', fileId],
-    enabled: Boolean(fileId),
-    staleTime: 10 * 60 * 1000,
-    queryFn: async () => {
-      const blob = await fileApi.downloadBlob(fileId!);
-      return URL.createObjectURL(blob);
-    },
-  });
+  const blobUrl = useFileBlobUrl(url);
 
   return (
     <Avatar
