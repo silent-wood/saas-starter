@@ -7,12 +7,17 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsService } from './settings.service.ts';
+import { tenantContext } from '../../prisma/tenant.extension.ts';
 
 const prisma = {
   notificationPreference: {
     // 放宽为 unknown：vi.fn(async () => null) 会把 mockResolvedValueOnce 收窄成 null
     findUnique: vi.fn<(args?: unknown) => Promise<unknown>>(async () => null),
     upsert: vi.fn<(args: unknown) => Promise<unknown>>(),
+  },
+  tenant: {
+    findUnique: vi.fn<(args: unknown) => Promise<unknown>>(),
+    update: vi.fn<(args: unknown) => Promise<unknown>>(),
   },
 };
 
@@ -124,5 +129,53 @@ describe('updateNotificationPreferences', () => {
       'emailSubscription',
       'emailSystem',
     ]);
+  });
+});
+
+describe('租户资料（13 租户设置）', () => {
+  const PROFILE = { name: '星河科技', logoUrl: null, brandColor: null };
+
+  beforeEach(() => {
+    prisma.tenant.findUnique.mockReset();
+    prisma.tenant.update.mockReset();
+    prisma.tenant.findUnique.mockResolvedValue(PROFILE);
+    prisma.tenant.update.mockResolvedValue(PROFILE);
+  });
+
+  it('getTenantProfile：显式按租户上下文的 id 查询（tenants 不进白名单，不能靠注入）', async () => {
+    await tenantContext.run({ tenantId: 't_9' }, async () => {
+      await expect(service.getTenantProfile()).resolves.toEqual(PROFILE);
+    });
+
+    expect(prisma.tenant.findUnique).toHaveBeenCalledWith({
+      where: { id: 't_9' },
+      select: { name: true, logoUrl: true, brandColor: true },
+    });
+  });
+
+  it('getTenantProfile：无租户上下文 → 403 fail-closed（与 notifications 同纪律）', async () => {
+    await expect(service.getTenantProfile()).rejects.toMatchObject({
+      response: { code: 'TENANT_MISMATCH' },
+    });
+    expect(prisma.tenant.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('updateTenantProfile：只把提交的字段写进 data，回包走 GET 读回', async () => {
+    await tenantContext.run({ tenantId: 't_9' }, async () => {
+      const result = await service.updateTenantProfile({ name: '新星科技', brandColor: '#1F7AE0' });
+      expect(result).toEqual(PROFILE);
+    });
+
+    expect(prisma.tenant.update).toHaveBeenCalledWith({
+      where: { id: 't_9' },
+      data: { name: '新星科技', brandColor: '#1F7AE0' }, // 未提交的 logoUrl 不出现（partial 语义）
+    });
+  });
+
+  it('updateTenantProfile：无租户上下文 → 403，且不写库', async () => {
+    await expect(service.updateTenantProfile({ name: 'x' })).rejects.toMatchObject({
+      response: { code: 'TENANT_MISMATCH' },
+    });
+    expect(prisma.tenant.update).not.toHaveBeenCalled();
   });
 });

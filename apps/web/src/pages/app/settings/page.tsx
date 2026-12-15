@@ -1,9 +1,13 @@
 import { errorText } from '@/shared/api/errorText';
 import { settingsApi } from '@/shared/api/settings';
-import { ProForm, ProFormSwitch } from '@ant-design/pro-components';
-import type { NotificationPreference } from '@saas/shared';
+import { useFileBlobUrl } from '@/shared/hooks/useFileBlobUrl';
+import { uploadFile } from '@/shared/api/file';
+import { useTenantStore } from '@/stores/tenant';
+import { ProForm, ProFormSwitch, ProFormText } from '@ant-design/pro-components';
+import type { NotificationPreference, TenantProfile } from '@saas/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Spin, Tabs } from 'antd';
+import { App, Avatar, Button, ColorPicker, Input, Space, Spin, Tabs, Upload } from 'antd';
+import { UploadOutlined } from '@ant-design/icons';
 
 function NotificationPreferenceForm() {
   const { message } = App.useApp();
@@ -49,13 +53,160 @@ function NotificationPreferenceForm() {
   );
 }
 
+/**
+ * 品牌主色输入：ColorPicker（hex 格式）+ 文本框双向绑定。
+ * 自定义受控壳而不是 ProFormColorPicker：antd 6 的 Color 值是对象，
+ * 表单里统一收敛成 #RRGGBB 字符串，提交侧无需再做归一
+ */
+function HexColorField({
+  value,
+  onChange,
+}: {
+  value?: string | null;
+  onChange?: (v: string | null) => void;
+}) {
+  return (
+    <Space>
+      <ColorPicker
+        value={value ?? undefined}
+        format="hex"
+        disabledAlpha
+        allowClear
+        onChange={(color) => onChange?.(color.toHexString())}
+        onClear={() => onChange?.(null)}
+      />
+      <Input
+        style={{ width: 120 }}
+        placeholder="#RRGGBB"
+        value={value ?? ''}
+        onChange={(e) => {
+          const v = e.target.value.trim();
+          onChange?.(v === '' ? null : v); // 合法性由 ProForm rules + 后端 zod 双层把关
+        }}
+      />
+      {/* 页内即时预览：所见即所得（全局主题化不在本期范围，见 13 方案 D-05） */}
+      <span
+        className="inline-block h-6 w-6 rounded border"
+        style={{ background: value ?? undefined }}
+        aria-label="主色预览"
+      />
+    </Space>
+  );
+}
+
+/** Logo：上传即保存（独立于下方表单，presign purpose=logo 链路复用 09） */
+function LogoField({ logoUrl }: { logoUrl: string | null }) {
+  const { message } = App.useApp();
+  const queryClient = useQueryClient();
+  const blobUrl = useFileBlobUrl(logoUrl);
+  const save = useMutation({
+    mutationFn: (url: string | null) => settingsApi.updateTenant({ logoUrl: url }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(['tenant-profile'], result);
+      message.success(result.logoUrl ? 'Logo 已更新' : 'Logo 已移除');
+    },
+    onError: (err) => message.error(errorText(err)),
+  });
+
+  return (
+    <Space className="mb-6">
+      {/* logoUrl 是站内相对路径，裸 img src 会 401，必须走 blob 下载（useFileBlobUrl） */}
+      <Avatar shape="square" size={64} src={blobUrl}>
+        团
+      </Avatar>
+      <Upload
+        accept="image/*"
+        showUploadList={false}
+        maxCount={1}
+        beforeUpload={(file) => {
+          // 返回 false 阻断 antd 默认上传，由我们走 presign → PUT → confirm 链路后
+          // 用返回的站内地址 PATCH 租户资料（上传即保存，无「先选后存」两步）
+          void (async () => {
+            try {
+              const meta = await uploadFile(file, 'logo');
+              save.mutate(meta.url);
+            } catch (err) {
+              message.error(errorText(err));
+            }
+          })();
+          return false;
+        }}
+      >
+        <Button icon={<UploadOutlined />} loading={save.isPending}>
+          上传 Logo
+        </Button>
+      </Upload>
+      {logoUrl && (
+        <Button onClick={() => save.mutate(null)} disabled={save.isPending}>
+          移除
+        </Button>
+      )}
+    </Space>
+  );
+}
+
+function TenantSettingsForm() {
+  const { message } = App.useApp();
+  const queryClient = useQueryClient();
+
+  const { data: profile, isLoading } = useQuery({
+    queryKey: ['tenant-profile'],
+    queryFn: settingsApi.getTenant,
+  });
+  const save = useMutation({
+    mutationFn: settingsApi.updateTenant,
+    onSuccess: (result) => {
+      queryClient.setQueryData(['tenant-profile'], result);
+      // 改名同步：顶栏团队名 / 下拉列表的数据源是 ['tenants']，失效重拉让改名即时生效
+      void queryClient.invalidateQueries({ queryKey: ['tenants'] });
+      message.success('租户设置已保存');
+    },
+    onError: (err) => message.error(errorText(err)),
+  });
+
+  if (isLoading) return <Spin />;
+  if (!profile) return null;
+
+  return (
+    <div>
+      <LogoField logoUrl={profile.logoUrl} />
+      <ProForm<TenantProfile>
+        initialValues={profile}
+        layout="horizontal"
+        onFinish={async (values) => {
+          await save.mutateAsync(values as never).catch(() => undefined);
+        }}
+        submitter={{ searchConfig: { submitText: '保存' }, resetButtonProps: { hidden: true } }}
+      >
+        <ProFormText
+          name="name"
+          label="团队名称"
+          rules={[
+            { required: true, message: '团队名称不能为空' },
+            { max: 100, message: '团队名称最长 100 字' },
+          ]}
+        />
+        <ProForm.Item name="brandColor" label="品牌主色">
+          <HexColorField />
+        </ProForm.Item>
+      </ProForm>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
+  // member 无租户级设置权限（后端 @Roles 兜底 403）：不渲染该 Tab，而不是渲染后再报错
+  const currentTenant = useTenantStore((s) => s.tenants.find((t) => t.id === s.currentTenantId));
+  const canManageTenant = currentTenant?.role === 'owner' || currentTenant?.role === 'admin';
+
   return (
     <Tabs
       defaultActiveKey="notification"
       items={[
         { key: 'notification', label: '通知偏好', children: <NotificationPreferenceForm /> },
-        { key: 'tenant', label: '租户设置', children: <span>后续版本提供</span>, disabled: true },
+        ...(canManageTenant
+          ? [{ key: 'tenant', label: '租户设置', children: <TenantSettingsForm /> }]
+          : []),
       ]}
     />
   );

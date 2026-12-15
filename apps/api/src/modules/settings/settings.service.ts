@@ -1,7 +1,13 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { PRISMA } from '../../prisma/prisma.module.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
-import type { NotificationPreference } from '@saas/shared';
+import {
+  ERROR_CODES,
+  type NotificationPreference,
+  type TenantProfile,
+  type UpdateTenantInput,
+} from '@saas/shared';
+import { tenantContext } from '../../prisma/tenant.extension.ts';
 
 /** 默认设置：GET 无行时的返回值，不落行 */
 const DEFAULTS: NotificationPreference = {
@@ -58,5 +64,45 @@ export class SettingsService {
       emailSystem: row.emailSystem,
       emailAlert: row.emailAlert,
     };
+  }
+
+  /**
+   * 租户资料读取（13 租户设置，owner/admin）。
+   * tenants 不进租户扩展白名单——显式 requireTenantId 带条件查询，
+   * 与 notifications.service 同一 fail-closed 纪律
+   */
+  async getTenantProfile(): Promise<TenantProfile> {
+    const tenantId = this.requireTenantId();
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { name: true, logoUrl: true, brandColor: true },
+    });
+    if (!tenant) {
+      // 正常链路走不到（中间件已按 membership 校验租户头）；防脏头兜底
+      throw new NotFoundException({ code: 'TENANT_NOT_FOUND', message: '租户不存在' });
+    }
+    return {
+      name: tenant.name,
+      logoUrl: tenant.logoUrl,
+      brandColor: tenant.brandColor,
+    };
+  }
+
+  /** 租户资料更新：zod partial 已过滤未提交字段，update 只动提交的列 */
+  async updateTenantProfile(patch: UpdateTenantInput): Promise<TenantProfile> {
+    const tenantId = this.requireTenantId();
+    await this.prisma.tenant.update({ where: { id: tenantId }, data: patch });
+    return this.getTenantProfile();
+  }
+
+  private requireTenantId(): string {
+    const tenantId = tenantContext.getStore()?.tenantId;
+    if (!tenantId) {
+      throw new ForbiddenException({
+        code: ERROR_CODES.TENANT_MISMATCH,
+        message: '无权访问该租户，请重新选择',
+      });
+    }
+    return tenantId;
   }
 }

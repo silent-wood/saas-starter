@@ -18,11 +18,21 @@ import type { NotificationPreference } from '@saas/shared';
 const getPreferences = vi.fn<() => Promise<NotificationPreference>>();
 const updatePreferences =
   vi.fn<(body: NotificationPreference) => Promise<NotificationPreference>>();
+const getTenant =
+  vi.fn<() => Promise<{ name: string; logoUrl: string | null; brandColor: string | null }>>();
+const updateTenant =
+  vi.fn<
+    (
+      body: Record<string, unknown>,
+    ) => Promise<{ name: string; logoUrl: string | null; brandColor: string | null }>
+  >();
 
 vi.mock('@/shared/api/settings', () => ({
   settingsApi: {
     getNotificationPreferences: () => getPreferences(),
     updateNotificationPreferences: (body: NotificationPreference) => updatePreferences(body),
+    getTenant: () => getTenant(),
+    updateTenant: (body: Record<string, unknown>) => updateTenant(body),
   },
 }));
 
@@ -31,6 +41,7 @@ vi.mock('@/shared/api/errorText', () => ({
 }));
 
 import SettingsPage from './page';
+import { useTenantStore } from '@/stores/tenant';
 
 const ALL_ON: NotificationPreference = {
   emailSubscription: true,
@@ -65,6 +76,16 @@ describe('设置页 · 通知偏好', () => {
     vi.clearAllMocks();
     getPreferences.mockResolvedValue(ALL_ON);
     updatePreferences.mockResolvedValue(ALL_ON);
+    getTenant.mockResolvedValue({ name: '星河科技', logoUrl: null, brandColor: null });
+    updateTenant.mockResolvedValue({ name: '星河科技', logoUrl: null, brandColor: null });
+    // 默认 owner：租户设置 Tab 渲染（member 行为在独立 describe 里）
+    useTenantStore.setState({
+      tenants: [
+        { id: 't_1', name: '星河科技', role: 'owner', status: 'active', lastActiveAt: null },
+      ],
+      currentTenantId: 't_1',
+      tenantsLoaded: true,
+    });
   });
 
   it('告警开关灰置且提示文案可见；其余三类按初值渲染（AC-07）', async () => {
@@ -101,12 +122,66 @@ describe('设置页 · 通知偏好', () => {
     expect(getPreferences).toHaveBeenCalledTimes(1); // 失败不触发重新拉取
   });
 
-  it('未保存前 GET 只拉一次；Tabs 含禁用的租户设置占位（AC-09）', async () => {
+  it('未保存前 GET 只拉一次；owner 看到可用的租户设置 Tab（非禁用占位）', async () => {
     renderPage();
     await waitForSwitches();
 
     expect(getPreferences).toHaveBeenCalledTimes(1);
     const tenantTab = screen.getByText('租户设置');
-    expect(tenantTab.closest('[role="tab"]')).toHaveAttribute('aria-disabled', 'true');
+    const tab = tenantTab.closest('[role="tab"]');
+    expect(tab).not.toHaveAttribute('aria-disabled', 'true');
+  });
+});
+
+describe('设置页 · 租户设置（13 方案）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getPreferences.mockResolvedValue(ALL_ON);
+    updatePreferences.mockResolvedValue(ALL_ON);
+    getTenant.mockResolvedValue({ name: '星河科技', logoUrl: null, brandColor: null });
+    updateTenant.mockResolvedValue({ name: '新星科技', logoUrl: null, brandColor: null });
+    useTenantStore.setState({
+      tenants: [
+        { id: 't_1', name: '星河科技', role: 'owner', status: 'active', lastActiveAt: null },
+      ],
+      currentTenantId: 't_1',
+      tenantsLoaded: true,
+    });
+  });
+
+  it('member 角色看不到租户设置 Tab（后端 @Roles 兜底，前端不渲染以免点击后 403）', async () => {
+    useTenantStore.setState({
+      tenants: [
+        { id: 't_1', name: '星河科技', role: 'member', status: 'active', lastActiveAt: null },
+      ],
+      currentTenantId: 't_1',
+      tenantsLoaded: true,
+    });
+    renderPage();
+
+    await screen.findByText('安全告警邮件不可关闭');
+    expect(screen.queryByText('租户设置')).not.toBeInTheDocument();
+    expect(getTenant).not.toHaveBeenCalled();
+  });
+
+  it('owner：租户资料渲染进表单，改名保存走 PATCH 并提示成功', async () => {
+    renderPage();
+
+    fireEvent.click(screen.getByText('租户设置'));
+    const nameInput = await screen.findByDisplayValue('星河科技');
+    fireEvent.change(nameInput, { target: { value: '新星科技' } });
+    fireEvent.click(screen.getByRole('button', { name: /^保\s*存$/ }));
+
+    await waitFor(() => expect(updateTenant).toHaveBeenCalledTimes(1));
+    expect(updateTenant.mock.calls[0][0]).toMatchObject({ name: '新星科技' });
+    expect(await screen.findByText('租户设置已保存')).toBeInTheDocument();
+  });
+
+  it('表单含品牌主色输入与 Logo 上传入口（占位符/按钮存在性，交互细节不深测）', async () => {
+    renderPage();
+
+    fireEvent.click(screen.getByText('租户设置'));
+    expect(await screen.findByPlaceholderText('#RRGGBB')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /上传\s*Logo/ })).toBeInTheDocument();
   });
 });
