@@ -132,6 +132,8 @@
 | 09 | 文件存储 | 已实现 | v1.4 | POST /files/presign、POST /files/:id/confirm、GET /files/:id/download、DELETE /files/:id、POST /resources/:id/attachments、PATCH /auth/me/avatar；实施步骤见 [`09-实施步骤.md`](./09-实施步骤.md) |
 | 10 | 大文件分片上传 | 已实现 | v1.2 | POST /files/multipart/init、PUT /files/multipart/:fileId/chunks/:partNumber、POST /files/multipart/:fileId/complete、POST /files/multipart/:fileId/abort、GET /files/multipart/:fileId/parts（v1.2 断点续传）；实施步骤见 [`10-实施步骤.md`](./10-实施步骤.md) |
 | 11 | 通知偏好 | 已实现 | v1.0 | GET/PUT /settings/notification-preferences |
+| 12 | 消息通知 | 已实现 | v1.0 | GET /notifications（status/category/from-to 筛选）、GET /notifications/unread-count、PATCH /notifications/:id/read、POST /notifications/read-all |
+| 13 | 租户设置 | 已实现 | v1.0 | GET/PATCH /settings/tenant（owner/admin；名称/Logo/品牌主色） |
 
 > 编号按《01-注册与登录》§1.3 的规划序列固定，**不等于落地顺序**。06 提前于 04/05 落地，是为了让后面所有业务接口都能直接用上角色判定与审计留痕，避免先写接口再回头补权限。
 >
