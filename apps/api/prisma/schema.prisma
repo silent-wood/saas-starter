@@ -68,7 +68,7 @@ model User {
   uploadedFiles    File[]         @relation("FileUploader")
 
   notificationPreference  NotificationPreference?
-
+  notifications     Notification[]
   @@map("users")
 }
 
@@ -415,9 +415,31 @@ model NotificationPreference {
   updatedAt           DateTime  @updatedAt @map("updated_at")
 
   user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
-
+  // @@map 表示映射的表名
   @@map("notification_preferences")
 
+}
+
+model Notification {
+  id        String    @id     @default(cuid())
+  // 接收者 + 租户： 站内信按 「人  + 租户」双维读
+  userId    String    @map("user_id")
+  tenantId  String    @map("tenant_id")
+  type      String    @db.VarChar(50)
+  category  String    @db.VarChar(20)
+  // 标题/正文写入时定稿
+  title     String    @db.VarChar(100)
+  body      String    @db.VarChar(500)
+  linkUrl   String?   @map("link_url")   @db.VarChar(300)
+  readAt    DateTime?   @map("read_at")
+  createdAt   DateTime  @default(now())   @map("created_at")  
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // 未读数与列表高频查询：userId + tenantId + readAt
+  @@index([userId, tenantId, readAt])
+  // @@map 表示映射的表名
+  @@map("notifications")
 }
 
 // ─────────────────────────────────────────────────────────────

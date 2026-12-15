@@ -20,7 +20,7 @@ import type { Permission } from '@saas/shared';
  * 只加这里不加那边，tsc 会立刻报 ICONS 缺键。这是刻意的，别用 `as` 绕过。
  */
 export type IconName =
-  'appstore' | 'database' | 'delete' | 'team' | 'robot' | 'pay' | 'audit' | 'setting';
+  'appstore' | 'database' | 'delete' | 'team' | 'robot' | 'pay' | 'audit' | 'setting' | 'bell';
 
 /** 页面元信息：与 page.tsx 同目录的 meta.ts 默认导出 */
 export interface RouteMeta {

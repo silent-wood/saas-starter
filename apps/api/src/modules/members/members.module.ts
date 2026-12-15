@@ -4,6 +4,7 @@ import { MailModule } from '../../common/mail/mail.module.ts';
 import { InvitesController } from './invites.controller.ts';
 import { MembersController } from './members.controller.ts';
 import { MembersService } from './members.service.ts';
+import { NotificationsModule } from '../notifications/notifications.module.ts';
 
 /**
  * 成员与邀请模块（05 方案）。
@@ -15,7 +16,7 @@ import { MembersService } from './members.service.ts';
  *    避免成员模块自己再造一份哈希口径
  */
 @Module({
-  imports: [MailModule, AuthModule],
+  imports: [MailModule, AuthModule, NotificationsModule],
   controllers: [MembersController, InvitesController],
   providers: [MembersService],
 })

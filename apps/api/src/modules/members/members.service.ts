@@ -18,6 +18,8 @@ import {
   type InvitePreview,
   type MemberItem,
   type MemberListResult,
+  NOTIFICATION_TYPES,
+  NotificationType,
   ROLE,
   type Role,
   type UpdateMemberRoleInput,
@@ -27,6 +29,7 @@ import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import { tenantContext } from '../../prisma/tenant.extension.ts';
 import { MailService } from '../../common/mail/mail.service.ts';
 import { TokenService } from '../auth/token.service.ts';
+import { NotificationsService } from '../notifications/notifications.service.ts';
 
 /** 邀请有效期 7 天。与 MailService 里文案的「7 天内有效」必须同步 */
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -58,6 +61,13 @@ interface MemberRow {
   user: { nickname: string; email: string; avatarUrl: string | null };
 }
 
+/** 角色中文文案（通知正文用；RBAC 判断一律用 ROLE 常量，不用这个） */
+const ROLE_LABEL: Record<Role, string> = {
+  owner: '所有者',
+  admin: '管理员',
+  member: '成员',
+};
+
 /**
  * 成员与邀请的业务核心（05 方案）。
  *
@@ -72,9 +82,9 @@ interface MemberRow {
 @Injectable()
 export class MembersService {
   private readonly logger = new Logger(MembersService.name);
-
   constructor(
     @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
+    private readonly notifications: NotificationsService,
     private readonly mail: MailService,
     private readonly token: TokenService,
     private readonly config: ConfigService,
@@ -329,7 +339,19 @@ export class MembersService {
     ]);
 
     this.logger.log(`invite.accept tenant=${invite.tenantId} user=${user.id}`);
-
+    // 通知邀请人：邀请已被接受。失败只记日志（@SkipTenant 场景无租户上下文，
+    // 白名单扩展会放行 create，tenantId 已显式传入）
+    await this.notifications
+      .notify({
+        userId: invite.invitedBy,
+        tenantId: invite.tenantId,
+        category: 'member',
+        type: NOTIFICATION_TYPES.MEMBER_INVITE_ACCEPTED,
+        title: '邀请已被接受',
+        body: `${user.email} 已接受你的邀请，加入「${invite.tenant.name}」。`,
+        linkUrl: '/app/members',
+      })
+      .catch((err) => this.logger.warn(`通知发送失败 type=member.invite_accepted: ${String(err)}`));
     return {
       id: invite.tenant.id,
       name: invite.tenant.name,
@@ -357,6 +379,22 @@ export class MembersService {
       data: { role: input.role },
       select: MEMBER_SELECT,
     });
+
+    // 通知：角色变更 （被操作人 + owner）
+    await this.notifyMemberAndOwner(
+      NOTIFICATION_TYPES.MEMBER_ROLE_CHANGE,
+      target,
+      ({ tenantName, nickname }) => ({
+        target: {
+          title: '你的团队角色已变更',
+          body: `你在「${tenantName}」中的角色已由${ROLE_LABEL[target.role]}调整为${ROLE_LABEL[input.role]}`,
+        },
+        owner: {
+          title: '成员角色已变更',
+          body: `成员 「${nickname}」 在 「${tenantName}」中的角色已由 ${ROLE_LABEL[target.role]} 变更为 ${ROLE_LABEL[input.role]}`,
+        },
+      }),
+    );
     return this.toMemberItem(updated, actor.userId);
   }
 
@@ -378,6 +416,33 @@ export class MembersService {
     });
     // 禁用后对方下一个请求就会被 tenant.guard 拦下（只认 active），无需令牌黑名单
     this.logger.log(`member.${status} id=${target.id} by=${actor.userId}`);
+    // 通知：禁用 / 启用（被操作人 + owner）
+    await this.notifyMemberAndOwner(
+      status === 'disabled' ? NOTIFICATION_TYPES.MEMBER_DISABLE : NOTIFICATION_TYPES.MEMBER_ENABLE,
+      target,
+      ({ tenantName, nickname }) =>
+        status === 'disabled'
+          ? {
+              target: {
+                title: '你的账号已被停用',
+                body: `管理员已在「${tenantName}」中停用你的账号，期间无法访问该团队，如有疑问请联系管理员。`,
+              },
+              owner: {
+                title: '成员已停用',
+                body: `成员 ${nickname} 已在「${tenantName}」中被停用。`,
+              },
+            }
+          : {
+              target: {
+                title: '你的账号已恢复',
+                body: `你在「${tenantName}」中的账号已恢复启用，欢迎回来。`,
+              },
+              owner: {
+                title: '成员已启用',
+                body: `成员 ${nickname} 已在「${tenantName}」中被恢复启用。`,
+              },
+            },
+    );
     return this.toMemberItem(updated, actor.userId);
   }
 
@@ -391,6 +456,22 @@ export class MembersService {
         where: { id: target.id },
         data: { status: 'removed' },
       });
+      // 通知：移除（被操作人 linkUrl 传 null——账号已不可用，跳转无意义）
+      await this.notifyMemberAndOwner(
+        NOTIFICATION_TYPES.MEMBER_REMOVE,
+        target,
+        ({ tenantName, nickname }) => ({
+          target: {
+            title: '你已被移出团队',
+            body: `你已从「${tenantName}」中被移除。如需重新加入，请联系管理员重新邀请。`,
+          },
+          owner: {
+            title: '成员已移除',
+            body: `成员 ${nickname} 已从「${tenantName}」中移除（仅移除，未删除账号）。`,
+          },
+        }),
+        null, // ← target 的 linkUrl；owner 侧仍跳 /app/members（helper 内固定）
+      );
     }
     this.logger.log(`member.remove id=${target.id} by=${actor.userId}`);
     return { id: target.id };
@@ -439,6 +520,42 @@ export class MembersService {
     ]);
 
     this.logger.log(`owner.transfer tenant=${tenantId} to=${target.userId} by=${actor.userId}`);
+
+    // 通知：转让双方（新 owner = target，旧 owner = actor）。失败只记日志，不反噬
+    const [tenant, actorUser] = await Promise.all([
+      this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
+      this.prisma.user.findUnique({ where: { id: actor.userId }, select: { nickname: true } }),
+    ]);
+    const tenantName = tenant?.name ?? '团队';
+    const send = (userId: string, title: string, body: string) =>
+      this.notifications
+        .notify({
+          userId,
+          tenantId,
+          category: 'member',
+          type: NOTIFICATION_TYPES.MEMBER_TRANSFER_OWNER,
+          title,
+          body,
+          linkUrl: '/app/members',
+        })
+        .catch((err) =>
+          this.logger.warn(
+            `通知发送失败 type=member.transfer_owner user=${userId}: ${String(err)}`,
+          ),
+        );
+
+    await Promise.all([
+      send(
+        target.userId,
+        '你现在是团队所有者',
+        `「${tenantName}」的所有权已由 ${actorUser?.nickname ?? '原所有者'} 转交给你。`,
+      ),
+      send(
+        actor.userId,
+        '所有权已转让',
+        `你已将「${tenantName}」的所有权转让给 ${target.user.nickname}，你的角色已变更为管理员。`,
+      ),
+    ]);
     return { tenantId, ownerId: target.userId };
   }
 
@@ -510,6 +627,63 @@ export class MembersService {
         }
         return row as MemberRow;
       });
+  }
+
+  // ───────────── 通知挂接（12 方案 §6 首批事件：member.*） ─────────────
+
+  /**
+   * 成员事件通知：被操作成员 + owner 双发（owner 与被操作人相同时只发一条）。
+   *
+   * 通知是知会、不是业务的一部分：任何失败（站内信落库/邮件投递）都只记日志，
+   * 绝不反噬成员操作本身——所以这里 catch 后吞掉，调用方无需感知。
+   * 租户名查一次复用两条文案；ownerId 取 tenants.ownerId（只信表，不信 membership 缓存）。
+   */
+  private async notifyMemberAndOwner(
+    type: NotificationType,
+    target: MemberRow,
+    build: (ctx: { tenantName: string; nickname: string }) => {
+      target: { title: string; body: string };
+      owner: { title: string; body: string };
+    },
+    targetLinkUrl: string | null = '/app/members',
+  ): Promise<void> {
+    const tenantId = this.requireTenantId();
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { ownerId: true, name: true },
+    });
+    if (!tenant) return; // 租户行不在（理论上不可能，防御）——没上下文就不发
+
+    const content = build({ tenantName: tenant.name, nickname: target.user.nickname });
+    const send = async (
+      userId: string,
+      title: string,
+      body: string,
+      linkUrl: string | null,
+    ): Promise<void> => {
+      try {
+        await this.notifications.notify({
+          userId,
+          tenantId,
+          category: 'member',
+          type,
+          title,
+          body,
+          linkUrl,
+        });
+      } catch (err) {
+        // 通知是知会、不是业务的一部分：失败只记日志，绝不反噬成员操作
+        this.logger.warn(`通知发送失败 type=${type} user=${userId}: ${String(err)}`);
+      }
+    };
+
+    const jobs: Promise<void>[] = [
+      send(target.userId, content.target.title, content.target.body, targetLinkUrl),
+    ];
+    if (tenant.ownerId !== target.userId) {
+      jobs.push(send(tenant.ownerId, content.owner.title, content.owner.body, '/app/members'));
+    }
+    await Promise.all(jobs);
   }
 
   /**

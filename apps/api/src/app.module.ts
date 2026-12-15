@@ -20,6 +20,7 @@ import { MembersModule } from './modules/members/members.module.ts';
 import { QueueModule } from './common/queue/queue.module.ts';
 import { FilesModule } from './modules/files/files.module.ts';
 import { SettingsModule } from './modules/settings/settings.module.ts';
+import { NotificationsModule } from './modules/notifications/notifications.module.ts';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { SettingsModule } from './modules/settings/settings.module.ts';
     QueueModule,
     FilesModule,
     SettingsModule,
+    NotificationsModule,
   ],
   providers: [
     // 全局守卫注册在这里，而**不是** app.useGlobalGuards(new JwtAuthGuard())：

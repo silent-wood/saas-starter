@@ -7,6 +7,7 @@ import { PRISMA } from '../../prisma/prisma.module.ts';
 import { tenantContext } from '../../prisma/tenant.extension.ts';
 import { MailService } from '../../common/mail/mail.service.ts';
 import { TokenService } from '../auth/token.service.ts';
+import { NotificationsService } from '../notifications/notifications.service.ts';
 
 /**
  * MembersService 单测。
@@ -124,6 +125,12 @@ describe('MembersService', () => {
         {
           provide: MailService,
           useValue: { sendInviteEmail },
+        },
+        {
+          // 成员事件挂接（12 方案第 6 步）注入了通知编排；站内信落库由 notifications
+          // 自己的单测覆盖，这里 mock 成立即成功即可
+          provide: NotificationsService,
+          useValue: { notify: vi.fn(async () => 'n_mock') },
         },
         {
           provide: TokenService,

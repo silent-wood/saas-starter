@@ -9,6 +9,7 @@
 import {
   AppstoreOutlined,
   AuditOutlined,
+  BellOutlined,
   DatabaseOutlined,
   DeleteOutlined,
   PayCircleOutlined,
@@ -28,4 +29,5 @@ export const ICONS: Record<IconName, ReactNode> = {
   pay: <PayCircleOutlined />,
   audit: <AuditOutlined />,
   setting: <SettingOutlined />,
+  bell: <BellOutlined />,
 };

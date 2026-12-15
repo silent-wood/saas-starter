@@ -16,6 +16,9 @@ export const JOB_DEFAULTS = {
   removeOnFail: { count: 50 },
 } as const;
 
+export const NOTIFY_MAIL_QUEUE_NAME = 'notify-mail';
+export const NOTIFY_MAIL_JOB_NAME = 'send';
+
 /**
  * 队列基建的唯一出入口（08 方案）。
  *
@@ -39,6 +42,8 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
 
   private readonly cleanupQueue: Queue | null = null;
 
+  private readonly notifyQueue: Queue | null = null;
+
   constructor(config: ConfigService) {
     const url = config.get<string | null>('redis.url');
     this.enabled = Boolean(url);
@@ -51,6 +56,11 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
     // skipVersionCheck：Upstash 免费档受限用户无 INFO 权限，BullMQ 建连时的
     // 版本探测 info() 会报 NOPERM 并随重连刷屏（08 方案 §4.3-3）
     this.cleanupQueue = new Queue(CLEANUP_QUEUE_NAME, {
+      connection: this.connection,
+      skipVersionCheck: true,
+    });
+
+    this.notifyQueue = new Queue(NOTIFY_MAIL_QUEUE_NAME, {
       connection: this.connection,
       skipVersionCheck: true,
     });
@@ -70,6 +80,23 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(`定时清理任务已注册（cron: ${CLEANUP_CRON}）`);
   }
 
+  /**
+   * 投递通知邮件。enabled = false 时 warn并返回 false
+   * 调用方（NotificationService）必须自己处理降级直发，本方法不代替决策
+   */
+  async enqueueNotificationMail(data: {
+    to: string;
+    subject: string;
+    body: string;
+  }): Promise<boolean> {
+    if (!this.notifyQueue) {
+      this.logger.warn(`「队列降级」通知邮件任务被丢弃，应由调用方进程内直发`);
+      return false;
+    }
+    await this.notifyQueue.add(NOTIFY_MAIL_JOB_NAME, data, { ...JOB_DEFAULTS });
+    return true;
+  }
+
   /** 启动时注册重复任务；注册失败不阻断应用启动，error 后继续（Redis 暂不可达时由重试兜底） */
   async onModuleInit(): Promise<void> {
     if (!this.cleanupQueue) return;
@@ -83,6 +110,7 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     // 顺序见 08 方案 §4.3-7：先停 Worker（在 CleanupProcessor），再关队列与连接
     await this.cleanupQueue?.close();
+    await this.notifyQueue?.close();
     await this.connection?.quit();
   }
 }

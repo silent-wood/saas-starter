@@ -71,7 +71,12 @@ describe('QueueService', () => {
       'rediss://default:pass@example.upstash.io:6379',
       { maxRetriesPerRequest: null },
     );
-    expect(m.queueCtor).toHaveBeenCalledExactlyOnceWith('cleanup', {
+    expect(m.queueCtor).toHaveBeenNthCalledWith(1, 'cleanup', {
+      connection: service.connection,
+      skipVersionCheck: true,
+    });
+    // 通知邮件队列（12 方案 D-5）：与 cleanup 同连接同参数，第二个实例
+    expect(m.queueCtor).toHaveBeenNthCalledWith(2, 'notify-mail', {
       connection: service.connection,
       skipVersionCheck: true,
     });
@@ -107,7 +112,8 @@ describe('QueueService', () => {
     const service = new QueueService(configOf('rediss://default:pass@example.upstash.io:6379'));
 
     await service.onModuleDestroy();
-    expect(m.close).toHaveBeenCalledTimes(1);
+    // cleanup + notify-mail 两个队列都关，再断连接
+    expect(m.close).toHaveBeenCalledTimes(2);
     expect(m.quit).toHaveBeenCalledTimes(1);
     expect(m.close.mock.invocationCallOrder[0]).toBeLessThan(m.quit.mock.invocationCallOrder[0]);
   });

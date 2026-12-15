@@ -122,4 +122,28 @@ export class MailService {
       );
     }
   }
+
+  /**
+   * 通知邮件：业务事件知会，与事务邮件（验证/找回/邀请）不同
+   * 是否发送由通知管道偏好决定，本方法只负责投递。失败只 log 不抛错
+   * 通知邮件允许丢（队列还有 3 次重试），不能反噬业务接口
+   */
+  async sendNotificationEmail(to: string, subject: string, body: string): Promise<void> {
+    if (!this.resend) {
+      this.logger.warn(
+        `[MAIL_DEV_MODE] 未发送通知邮件 to=${to}: ${subject} | ${body.slice(0, 80)}`,
+      );
+      return;
+    }
+    const { error } = await this.resend.emails.send({
+      from: this.config.getOrThrow<string>('mail.from'),
+      to,
+      subject,
+      html: `
+          <p>${body}</p>
+          <p style="color: #999; font-size: 12px">可在「设置-通知偏好」中调整邮件通知</p>
+        `,
+    });
+    if (error) this.logger.error(`通知邮件发送失败 to=${to}: ${error.name}; ${error.message} `);
+  }
 }

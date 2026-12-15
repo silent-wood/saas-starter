@@ -12,9 +12,9 @@
  * 成员管理 / AI 助手 / 订阅支付 / 邀请中心 / 设置为占位页（PlaceholderPage），
  * 对应功能落地时替换路由元素即可。
  */
-import { BellOutlined, SearchOutlined } from '@ant-design/icons';
+import { SearchOutlined } from '@ant-design/icons';
 import { ProLayout } from '@ant-design/pro-components';
-import { Badge, Breadcrumb, Input, Space, Spin, Tooltip } from 'antd';
+import { Breadcrumb, Input, Space, Spin } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
@@ -27,6 +27,7 @@ import { resourceApi } from '@/shared/api/resource';
 import { useTenantStore } from '@/stores/tenant';
 import { COLOR } from '@/theme/tokens';
 import { useTenantRouting } from './useTenantRouting';
+import { NotificationBell } from '@/components/NotificationBell';
 
 /**
  * 侧栏菜单不再是手写清单：由 src/pages/app/** 的约定目录自动生成
@@ -124,13 +125,7 @@ export function AuthLayout({ showTopBar = true }: AuthLayoutProps) {
           placeholder="搜索资源、成员…"
           style={{ width: 240, borderRadius: 8 }}
         />
-        <Tooltip title="通知中心即将上线">
-          <Badge dot color={COLOR.danger} style={{ width: 7, height: 7 }}>
-            <span className="flex h-8 w-8 items-center justify-center">
-              <BellOutlined style={{ fontSize: 16, color: COLOR.ink2 }} />
-            </span>
-          </Badge>
-        </Tooltip>
+        <NotificationBell />
         <UserMenu />
       </Space>
     </header>
