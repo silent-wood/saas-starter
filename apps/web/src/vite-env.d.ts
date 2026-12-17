@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 
 // 环境变量类型声明（规范 §17）
-// 新增 VITE_ 变量时必须同步两处：.env.example（示例值）+ 此接口（类型），
+// 新增 VITE_ 变量时必须同步三处：.env.example（开发示例值）+
+// .env.production.example（生产示例值）+ 此接口（类型），
 // 否则 import.meta.env.XXX 推断为 any，且 tsc 无法拦截拼写错误
 interface ImportMetaEnv {
   /** API 基础地址（含版本前缀），如 http://localhost:3000/api/v1 */
