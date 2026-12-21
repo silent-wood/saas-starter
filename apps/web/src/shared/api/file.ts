@@ -16,6 +16,18 @@ import { findResumable, registerSession, removeSession } from './multipart-sessi
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 
+/** 浏览器对 .md 常给空 type，按扩展名推断；兜底 octet-stream 与原逻辑一致 */
+function knowledgeAwareMime(file: File, purpose: string): string {
+  if (file.type) return file.type;
+  if (purpose === 'knowledge') {
+    const ext = /\.[a-z0-9]+$/i.exec(file.name)?.[0]?.toLowerCase();
+    if (ext === '.txt') return 'text/plain';
+    if (ext === '.md' || ext === '.markdown') return 'text/markdown';
+    if (ext === '.pdf') return 'application/pdf';
+  }
+  return 'application/octet-stream';
+}
+
 export const fileApi = {
   presign: (data: FilePresignInput) => api.post<FilePresignResult>('/files/presign', data),
   confirm: (fileId: string) => api.post<FileMeta>(`/files/${fileId}/confirm`),
@@ -142,7 +154,7 @@ export async function uploadFile(
     signal?: AbortSignal;
   },
 ): Promise<FileMeta> {
-  const mimeType = file.type || 'application/octet-stream';
+  const mimeType = knowledgeAwareMime(file, purpose);
   const params = {
     purpose,
     originalName: file.name,
@@ -231,20 +243,20 @@ const MULTIPART_RETRY = 1;
  */
 export async function uploadFileMultipart(
   file: File,
-  purpose: 'attachment',
+  purpose: 'attachment' | 'knowledge',
   opts: {
-    resourceId: string;
+    resourceId?: string;
     onProgress?: (percent: number) => void;
     signal?: AbortSignal;
   },
 ): Promise<FileMeta> {
-  const mimeType = file.type || 'application/octet-stream';
+  const mimeType = knowledgeAwareMime(file, purpose);
 
   // ① 会话解析：指纹命中即探测；探测失败一律降级全新 init——init 幂等无副作用，
   //    降级安全；会话是否真实存活以后端为准（指纹只是本地线索）
   let session:
     { fileId: string; chunkSize: number; totalParts: number; uploaded: number[] } | undefined;
-  const resumeFileId = findResumable(file, opts.resourceId);
+  const resumeFileId = findResumable(file, opts.resourceId ?? '');
   if (resumeFileId) {
     try {
       const parts = await fileApi.getMultipartParts(resumeFileId);
@@ -268,7 +280,7 @@ export async function uploadFileMultipart(
     });
     registerSession({
       fileId: init.fileId,
-      resourceId: opts.resourceId,
+      resourceId: opts.resourceId ?? '',
       name: file.name,
       size: file.size,
       lastModified: file.lastModified,

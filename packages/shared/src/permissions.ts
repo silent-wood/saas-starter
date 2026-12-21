@@ -24,6 +24,7 @@ export const PERMISSIONS = {
   'billing.subscribe': ['owner'],
   'billing.refund': ['owner'],
   'tenant.update': ['admin', 'owner'],
+  'knowledge.manage': ['admin', 'owner'], // 知识库上传/删除 owner/admin，问答全员（问答不设权限点，登录即可）
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;

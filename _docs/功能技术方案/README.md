@@ -134,6 +134,9 @@
 | 11 | 通知偏好 | 已实现 | v1.0 | GET/PUT /settings/notification-preferences |
 | 12 | 消息通知 | 已实现 | v1.0 | GET /notifications（status/category/from-to 筛选）、GET /notifications/unread-count、PATCH /notifications/:id/read、POST /notifications/read-all |
 | 13 | 租户设置 | 已实现 | v1.0 | GET/PATCH /settings/tenant（owner/admin；名称/Logo/品牌主色） |
+| 14 | 知识库问答（RAG） | 已确认 | v1.0 | POST/GET/DELETE /ai/documents、POST /ai/ask（SSE）、GET /ai/usage、GET /ai/conversations(/:id/messages)；实施步骤见 [`14-实施步骤.md`](./14-实施步骤.md) |
+| 15 | 用量与配额 | 已确认（M4 范围） | v1.0 | GET /ai/usage；usage_monthly 条件 UPDATE 原子扣减；存储/席位随 M5（施工与 14 合并在同一份实施步骤） |
+| 16 | 知识库列表搜索、分页与表格化 | 已实现 | v1.2 | GET /ai/documents（query `keyword/page/pageSize/fileType/sortBy/sortOrder`，响应加 `total` 与 `sizeBytes/mimeType/uploaderName`）；前端 List → ProTable，页码分页 + 类型筛选 + 时间/大小排序；预览入口占位暂不实现（未来立 17 号） |
 
 > 编号按《01-注册与登录》§1.3 的规划序列固定，**不等于落地顺序**。06 提前于 04/05 落地，是为了让后面所有业务接口都能直接用上角色判定与审计留痕，避免先写接口再回头补权限。
 >

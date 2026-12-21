@@ -1,14 +1,22 @@
 import * as z from 'zod';
 
-/** 站内信条目。readAt： null 表示未读 */
+/**
+ * 站内信条目（12 号通知中心）。
+ * 注意与审计（audit_logs）的分工：同一批事件的两个出口——审计是租户级、
+ * 记操作者、合规语义；站内信是用户级、记接收者、可读语义，不共表。
+ * M4 的 AI 域事件只进审计（ai.document_delete），不产生站内信。
+ */
 export const notificationItemSchema = z.object({
   id: z.string(),
+  /** 事件类型码，取值见 NOTIFICATION_TYPES（格式 `域.事件`，与审计动作码同风格但词表独立） */
   type: z.string(),
   title: z.string(),
+  /** 分类：顶栏通知中心的 Tab 分组维度；与 preference 的四开关无映射关系 */
   category: z.enum(['subscription', 'member', 'system', 'alert']),
   body: z.string(),
+  /** 站内跳转相对路径（前端 router.push 直用），无落地页时 null */
   linkUrl: z.string().nullable(),
-  readAt: z.string().nullable(), // 日期一律字符串
+  readAt: z.string().nullable(), // null = 未读；日期一律字符串
   createdAt: z.string(),
 });
 export const notificationListQuerySchema = z.object({

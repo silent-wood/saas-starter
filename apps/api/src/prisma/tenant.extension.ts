@@ -27,7 +27,16 @@ export const tenantContext = new AsyncLocalStorage<{ tenantId: string }>();
  * 才建的表，现在列进来会引用不存在的模型名，编译不过，等建表时再补。
  * 新建含 tenant_id 的表后忘了加这里，隔离会静默失效：查询不报错、但跨租户返回数据。
  */
-const TENANT_SCOPE = new Set(['AiDocument', 'AiChunk', 'Resource', 'File', 'Notification']);
+const TENANT_SCOPE = new Set([
+  'AiDocument',
+  'AiChunk',
+  'AiConversation',
+  'AiMessage',
+  'UsageMonthly',
+  'Resource',
+  'File',
+  'Notification',
+]);
 
 /**
  * 为什么不把 Membership 放进白名单？

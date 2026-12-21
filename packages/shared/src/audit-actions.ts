@@ -20,6 +20,7 @@ export const AUDIT_ACTIONS = {
   SUBSCRIPTION_REFUND: 'subscription.refund',
   QUOTA_ADJUST: 'quota.adjust',
   TENANT_UPDATE: 'tenant.update',
+  AI_DOCUMENT_DELETE: 'ai.document_delete',
 } as const;
 
 /**
@@ -47,6 +48,7 @@ export const AUDIT_ACTION_LABELS = {
   'subscription.refund': '退款',
   'quota.adjust': '调整配额',
   'tenant.update': '更新团队信息',
+  'ai.document_delete': '删除知识库文档',
 } satisfies Record<AuditAction, string>;
 
 /** 动作前缀（`域.动作` 的域）中文名，筛选下拉按域分组用；未知域由调用方显示原值 */
@@ -57,6 +59,7 @@ export const AUDIT_DOMAIN_LABELS: Record<string, string> = {
   subscription: '订阅与支付',
   quota: '配额',
   tenant: '团队',
+  ai: 'AI 知识库',
 };
 
 /** 审计对象的类型中文名（列表「对象」列在没有 objectName 时的降级显示） */

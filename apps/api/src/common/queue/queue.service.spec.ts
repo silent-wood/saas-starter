@@ -80,6 +80,11 @@ describe('QueueService', () => {
       connection: service.connection,
       skipVersionCheck: true,
     });
+    // AI 摄入队列（14 D-05）：第三个实例，同连接同参数
+    expect(m.queueCtor).toHaveBeenNthCalledWith(3, 'ai-ingest', {
+      connection: service.connection,
+      skipVersionCheck: true,
+    });
 
     await service.onModuleInit();
     expect(m.upsert).toHaveBeenCalledExactlyOnceWith(
@@ -112,8 +117,8 @@ describe('QueueService', () => {
     const service = new QueueService(configOf('rediss://default:pass@example.upstash.io:6379'));
 
     await service.onModuleDestroy();
-    // cleanup + notify-mail 两个队列都关，再断连接
-    expect(m.close).toHaveBeenCalledTimes(2);
+    // cleanup + notify-mail + ai-ingest 三个队列都关，再断连接
+    expect(m.close).toHaveBeenCalledTimes(3);
     expect(m.quit).toHaveBeenCalledTimes(1);
     expect(m.close.mock.invocationCallOrder[0]).toBeLessThan(m.quit.mock.invocationCallOrder[0]);
   });

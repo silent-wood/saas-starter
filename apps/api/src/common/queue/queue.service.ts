@@ -18,6 +18,8 @@ export const JOB_DEFAULTS = {
 
 export const NOTIFY_MAIL_QUEUE_NAME = 'notify-mail';
 export const NOTIFY_MAIL_JOB_NAME = 'send';
+export const AI_INGEST_QUEUE_NAME = 'ai-ingest';
+export const AI_INGEST_JOB_NAME = 'ingest';
 
 /**
  * 队列基建的唯一出入口（08 方案）。
@@ -44,6 +46,8 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
 
   private readonly notifyQueue: Queue | null = null;
 
+  private readonly aiIngestQueue: Queue | null = null;
+
   constructor(config: ConfigService) {
     const url = config.get<string | null>('redis.url');
     this.enabled = Boolean(url);
@@ -61,6 +65,11 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
     });
 
     this.notifyQueue = new Queue(NOTIFY_MAIL_QUEUE_NAME, {
+      connection: this.connection,
+      skipVersionCheck: true,
+    });
+
+    this.aiIngestQueue = new Queue(AI_INGEST_QUEUE_NAME, {
       connection: this.connection,
       skipVersionCheck: true,
     });
@@ -97,6 +106,19 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
+  // 降级语义与通知邮件不同：邮件任务可丢弃
+  //    （调用方直发），摄入不执行文档会永远停在 processing——所以返回 false 由 AiService
+  //    进程内补跑同一份管线（D-05），而不是把任务丢了完事
+  async enqueueAiIngest(data: { documentId: string }): Promise<boolean> {
+    if (!this.aiIngestQueue) {
+      this.logger.warn(`「队列降级」摄入任务转进程内同步执行`);
+      return false;
+    }
+    await this.aiIngestQueue.add(AI_INGEST_JOB_NAME, data, {
+      ...JOB_DEFAULTS,
+    });
+    return true;
+  }
   /** 启动时注册重复任务；注册失败不阻断应用启动，error 后继续（Redis 暂不可达时由重试兜底） */
   async onModuleInit(): Promise<void> {
     if (!this.cleanupQueue) return;
@@ -111,6 +133,7 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
     // 顺序见 08 方案 §4.3-7：先停 Worker（在 CleanupProcessor），再关队列与连接
     await this.cleanupQueue?.close();
     await this.notifyQueue?.close();
+    await this.aiIngestQueue?.close();
     await this.connection?.quit();
   }
 }
