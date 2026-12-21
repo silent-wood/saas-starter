@@ -22,6 +22,7 @@ import { useMutation } from '@tanstack/react-query';
 import { App, Button, Input, Popconfirm, Tag, Tooltip, Upload } from 'antd';
 import dayjs from 'dayjs';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import DocumentPreviewModal from './preview';
 
 /** 类型码 → 中文标签与图标（枚举值取 shared FILE_TYPES，展示文案属前端职责） */
 const TYPE_LABELS: Record<AiFileType, string> = { pdf: 'PDF', md: 'Markdown', txt: '文本' };
@@ -76,6 +77,8 @@ function KnowledgeTab() {
   const debouncedKeyword = useDebouncedValue(keyword.trim(), 300);
   const [hasProcessing, setHasProcessing] = useState(false);
 
+  const [previewDoc, setPreviewDoc] = useState<AiDocument | null>(null);
+
   const bind = useMutation({
     mutationFn: async (file: File) => {
       const meta =
@@ -105,13 +108,14 @@ function KnowledgeTab() {
     {
       title: '文件名',
       dataIndex: 'fileName',
+      minWidth: 180,
       ellipsis: true,
       render: (_, record) => {
         const t = mimeToFileType(record.mimeType);
         return (
           <span className="flex items-center gap-2">
             <span className="text-ink-3">{t ? TYPE_ICONS[t] : <FileTextOutlined />}</span>
-            <a onClick={() => message.info('预览功能即将上线')}>{record.fileName}</a>
+            <a onClick={() => setPreviewDoc(record)}>{record.fileName}</a>
           </span>
         );
       },
@@ -177,7 +181,7 @@ function KnowledgeTab() {
       valueType: 'option',
       width: 120,
       render: (_, record) => [
-        <a key="preview" onClick={() => message.info('预览功能即将上线')}>
+        <a key="preview" onClick={() => setPreviewDoc(record)}>
           预览
         </a>,
         ...(canManage
@@ -268,6 +272,11 @@ function KnowledgeTab() {
           }}
         />
       </div>
+      <DocumentPreviewModal
+        doc={previewDoc}
+        open={previewDoc !== null}
+        onClose={() => setPreviewDoc(null)}
+      />
     </div>
   );
 }
