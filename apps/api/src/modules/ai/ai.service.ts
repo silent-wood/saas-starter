@@ -312,7 +312,7 @@ export class AiService {
       const rows = await this.prisma.$queryRaw<
         Array<{ id: string; document_id: string; content: string; distance: number }>
       >`
-        SELECT "id", "document_id", "content", "embedding <=> ${literal}::vector AS distance"
+        SELECT "id", "document_id", "content", embedding <=> ${literal}::vector AS distance
         FROM "ai_chunks"
         WHERE "tenant_id" = ${tenantId} AND embedding IS NOT NULL
         ORDER BY embedding <=> ${literal}::vector
