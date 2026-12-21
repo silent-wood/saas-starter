@@ -1,9 +1,20 @@
 import { aiApi, askStream } from '@/shared/api/ai';
 import { errorText } from '@/shared/api/errorText';
-import { SearchOutlined, SendOutlined } from '@ant-design/icons';
+import { DeleteOutlined, PlusOutlined, SearchOutlined, SendOutlined } from '@ant-design/icons';
 import type { AiCitation, AiConversation, AiMessage, AiStreamEvent, AiUsage } from '@saas/shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Collapse, Input, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  App,
+  Button,
+  Collapse,
+  Input,
+  Popconfirm,
+  Space,
+  Spin,
+  Tag,
+  Tooltip,
+  Typography,
+} from 'antd';
 import { useEffect, useRef, useState } from 'react';
 const { Paragraph, Text } = Typography;
 
@@ -58,25 +69,57 @@ function CitationsCard({ citations }: { citations: AiCitation[] }) {
   );
 }
 
-// ── 会话列表项（侧栏，选中高亮）──────────────
+// ── 会话列表项（侧栏，选中高亮；hover 出删除，14 §9 v1.1）──────────────
 function ConversationItem({
   conv,
   active,
   onSelect,
+  onDelete,
+  deleting,
 }: {
   conv: AiConversation;
   active: boolean;
   onSelect: (id: string) => void;
+  onDelete: (id: string) => void;
+  /** 该项删除请求进行中：icon 转 loading 防重复提交 */
+  deleting: boolean;
 }) {
   return (
     <div
-      className="cursor-pointer rounded-md px-2 py-1.5"
+      className="group flex cursor-pointer items-center gap-1 rounded-md px-2 py-1.5"
       style={{ background: active ? HIGHLIGHT_BG : undefined }}
       onClick={() => onSelect(conv.id)}
     >
-      <Text ellipsis={{ tooltip: conv.title }} className={active ? 'text-[#1a56db]' : ''}>
-        {conv.title}
-      </Text>
+      <div className="min-w-0 flex-1">
+        <Text ellipsis={{ tooltip: conv.title }} className={active ? 'text-[#1a56db]' : ''}>
+          {conv.title}
+        </Text>
+      </div>
+      {/* Popconfirm 二次确认（硬删不可恢复）；点击/确认/取消都要 stopPropagation，
+          否则会冒泡到外层 div 触发会话切换 */}
+      <Popconfirm
+        title="删除对话？"
+        description="会话与消息将永久删除，不可恢复"
+        okText="删除"
+        okButtonProps={{ danger: true }}
+        cancelText="取消"
+        onConfirm={(e) => {
+          e?.stopPropagation();
+          onDelete(conv.id);
+        }}
+        onCancel={(e) => e?.stopPropagation()}
+      >
+        <Button
+          type="text"
+          size="small"
+          danger
+          icon={<DeleteOutlined />}
+          loading={deleting}
+          // opacity 而非 invisible：保留占位避免 hover 时标题挤压跳动；group-hover 显示
+          className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+          onClick={(e) => e.stopPropagation()}
+        />
+      </Popconfirm>
     </div>
   );
 }
@@ -99,6 +142,28 @@ function ChatTab() {
     queryKey: ['ai-conversations'],
     queryFn: aiApi.listConversations,
   });
+
+  // 删除会话（14 §9 v1.1）：成功后刷侧栏；删的是当前打开的会话 → 回新会话空态
+  const removeConversation = useMutation({
+    mutationFn: aiApi.removeConversation,
+    onSuccess: (_data, deletedId) => {
+      void queryClient.invalidateQueries({ queryKey: ['ai-conversations'] });
+      if (deletedId === conversationId) {
+        setConversationId(null);
+        setMessages([]);
+      }
+      message.success('对话已删除');
+    },
+    onError: (err) => message.error(errorText(err)),
+  });
+
+  /** 新建对话（14 §9 决策 1）：不调接口，回未创建会话态，首问时由 ask 隐式建。
+   *  流式进行中先中断（abort 不算失败），消息区清空由 conversationId=null 兜底 */
+  const startNewConversation = () => {
+    abortRef.current?.abort();
+    setConversationId(null);
+    setMessages([]);
+  };
 
   useEffect(() => {
     // conversationId 为空（初始态）时 messages 本来就是 []，无需同步 setState
@@ -200,10 +265,15 @@ function ChatTab() {
     // h-full 依赖 page.tsx 的 .ai-page-full 高度链（global.css），不要退回
     // h-[calc(100vh-260px)] 这类魔法数字——顶栏/页边距一变就错位
     <div className="flex h-full">
-      {/* ── 侧栏：搜索 + 分组会话列表 ── */}
+      {/* ── 侧栏：新建 + 搜索 + 分组会话列表 ── */}
       <aside className="flex w-60 shrink-0 flex-col border-r border-gray-100 pr-3">
+        {/* 新建对话：conversationId 置 null 进未创建态，首问时才真正建会话（不预建空会话） */}
+        <Button block icon={<PlusOutlined />} disabled={streaming} onClick={startNewConversation}>
+          新建对话
+        </Button>
         <Input
           allowClear
+          className="mt-2"
           prefix={<SearchOutlined style={{ color: 'rgba(0,0,0,0.35)' }} />}
           placeholder="搜索会话"
           value={search}
@@ -227,6 +297,10 @@ function ChatTab() {
                           conv={c}
                           active={c.id === conversationId}
                           onSelect={setConversationId}
+                          onDelete={(id) => removeConversation.mutate(id)}
+                          deleting={
+                            removeConversation.isPending && removeConversation.variables === c.id
+                          }
                         />
                       ))}
                     </div>

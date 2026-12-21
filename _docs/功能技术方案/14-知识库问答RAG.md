@@ -1,7 +1,8 @@
 # 14 知识库问答（RAG）
 
-> 状态：已确认 ｜ 版本：v1.0（2026-12-15）｜ 关联里程碑：M4
+> 状态：已实现 ｜ 版本：v1.1（2026-12-21 修订：§9 会话历史管理，当日实现并全绿）｜ 关联里程碑：M4
 > 关联：09-文件存储（purpose=knowledge 复用上传链路）、08-异步任务队列（ai-ingest）、03-多租户行级隔离（检索过滤）
+> 确认记录：v1.0 李顺 · 2026-12-15 ｜ v1.1 李顺 · 2026-12-21（§9 决策 7 项：2/4 显式拍板「硬删除 + 二次确认」，其余按推荐）
 
 ## 1. 目标与范围
 
@@ -81,3 +82,46 @@ POST /ai/ask：配额预扣（usage_monthly 条件 UPDATE）
 4. **devMode 口径**：伪向量是「词面相似」而非语义相似；模板回答记 `succeeded`（额度耗尽流程可演示）。
 5. **e2e 强制 devMode**：`test/setup-env.ts` 用空串覆盖 AI key（ConfigModule 会回填被 delete 的键）；并行下队列任务可能被任意 spec 进程的 Worker 消费，必须全进程 devMode。
 6. **租户扩展陷阱**：无 where 的 `findMany` 会被扩展当 create 注入 data——`listDocuments` 显式 `where: {}`。
+
+## 9. 修订 v1.1：会话历史管理（删除对话 + 新建对话）
+
+背景：M4 已交付会话历史侧栏（搜索 + 按时间分组 + `take: 50`）与 `GET /ai/conversations(/:id/messages)`；本修订补「删除对话」「新建对话」两个缺口。会话标题仍为首问前 100 字符截断，不做重命名。
+
+### 9.1 决策记录（D-xx，2026-12-21 确认）
+
+| # | 决策 | 结论 | 要点 |
+|---|------|------|------|
+| 1 | 新建对话形态 | **不建接口，纯前端** | 「新建」按钮仅将 `conversationId` 置 null 进入新会话态，首问时由 ask 隐式创建（复用现有机制）。不预建空会话，避免侧栏积累无内容脏会话 |
+| 2 | 删除方式 | **硬删除** | 会话与消息级联删除，无回收站语义。用户级轻数据，软删成本不成比例 |
+| 3 | 归属校验 | 沿用既有语义 | `where { id, userId }`，非本人与不存在同一 404 不泄露存在性；租户隔离由 scope 白名单自动带上 |
+| 4 | 删除交互 | **Popconfirm 二次确认** | 会话项 hover 显示删除图标 + Popconfirm；删除当前打开的会话 → `conversationId` 置 null 回新会话空态，侧栏 invalidateQueries 刷新 |
+| 5 | 审计 | **不记 audit_logs** | 会话是用户级轻数据、无合规语义；documents 删除记审计是因涉及存储资产与摄入数据 |
+| 6 | 列表上限与搜索 | 不动 | `take: 50` + 前端本地 title 过滤保持现状；后端搜索/分页如需另立项 |
+| 7 | 测试范围 | api 单测 + e2e，web 不加单测 | api：归属校验 / 级联删除；e2e：删他人 404、删后 messages 404、列表不再含该会话 |
+
+### 9.2 接口
+
+- `DELETE /ai/conversations/:id`：
+  - 先 `findFirst({ where: { id, userId } })` 定归属 → 未命中 404 `NOT_FOUND`；
+  - 命中后 `delete` 会话单语句完成——ai_messages 的 FK 已是 `ON DELETE CASCADE`（m4_ai_domain 迁移实锤），消息由数据库级联清空，无需显式 deleteMany/事务；
+  - 不加 `@Roles`（会话是用户级数据，本人即可删，与 GET conversations 同口径）；不记 `@Audit`。
+
+### 9.3 验收补充（AC-9 ~ AC-11）
+
+9. 删除本人会话后：列表不再含；`GET /conversations/:id/messages` 404
+10. 删除他人会话 → 404，且不产生任何删除副作用
+11. 「新建对话」后首问创建新会话，旧 conversationId 不再续写
+
+### 9.4 测试
+
+- api 单测 +2 例：删除归属校验（他人 404）、级联删除（messages 清空）
+- e2e +2 例：删除后列表与 messages 状态、跨用户删除 404 无副作用
+- web：不加单测（hover/Popconfirm 交互轻，e2e 与手测覆盖）
+
+### 9.5 实际与方案的偏差（v1.1 实施后补）
+
+1. §9.2 落定即按实现修正：删除用 DB 级联单语句（FK ON DELETE CASCADE 实锤），弃「显式 deleteMany + 事务」——更简且语义相同；单元测试锁 `delete({ where: { id } })` 形态。
+2. 新建对话按钮在流式回答进行中禁用（`disabled={streaming}`）：避免中断流后「收养会话」竞态；停止流式后可点。
+3. 删除图标用 `opacity-0 → group-hover:opacity-100`（而非 invisible/visible）：保留占位避免 hover 时标题挤压跳动。
+4. e2e 实际 3 例（比 §9.4 的 2 例多一例）：补「member 删自己的会话（无 @Roles 门槛）」——同租户跨 userId 与本人删除各一例已覆盖，第三例锁用户级数据的口径。
+5. 验证结果：lint+typecheck 6/6、单测 api 7/7（该文件）、web 全绿、e2e 39/39（含新增 ai-conversations 3 例）。

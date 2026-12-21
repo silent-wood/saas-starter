@@ -29,6 +29,9 @@ export const aiApi = {
   listConversations: () => api.get<AiConversationListResult>('/ai/conversations'),
   getMessages: (conversationId: string) =>
     api.get<AiMessageListResult>(`/ai/conversations/${conversationId}/messages`),
+  // 14 §9 v1.1：硬删除会话（消息 DB 级联），无回收站语义
+  removeConversation: (conversationId: string) =>
+    api.delete<void>(`/ai/conversations/${conversationId}`),
 };
 
 /**
@@ -53,7 +56,7 @@ export async function askStream(
   const token = useAuthStore.getState().accessToken;
   const tenantId = useTenantStore.getState().currentTenantId;
 
-  const res = await fetch(`${API_BASE}/api/v1/ai/ask`, {
+  const res = await fetch(`${API_BASE}/ai/ask`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

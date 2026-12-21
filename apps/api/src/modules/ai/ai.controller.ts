@@ -74,6 +74,19 @@ export class AiController {
   }
 
   /**
+   * 删除会话（14 §9 v1.1）：硬删除会话与消息（DB 级联）。
+   * 不加 @Roles——会话是用户级数据，本人即可删（与 GET conversations 同口径）；
+   * 不记 @Audit——用户级轻数据无合规语义（14 §9 决策 5）。
+   */
+  @Delete('conversations/:id')
+  removeConversation(
+    @Param('id') conversationId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<void> {
+    return this.ai.removeConversation(req.user.sub, conversationId);
+  }
+
+  /**
    * SSE 流式问答（D-03：POST + text/event-stream，不用 GET + EventSource——
    * EventSource 带不了 Authorization header，JWT 体系下不可用）。
    *

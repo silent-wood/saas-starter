@@ -239,6 +239,22 @@ export class AiService {
     };
   }
 
+  /**
+   * 删除会话（14 §9 v1.1）：硬删除，无回收站语义。
+   * 归属校验同 listMessages——他人的会话与「不存在」同一 404，不泄露存在性。
+   * 消息不经显式 deleteMany：ai_messages 的 FK 已是 ON DELETE CASCADE
+   * （m4_ai_domain 迁移），删会话由数据库级联清消息，单语句即可。
+   */
+  async removeConversation(userId: string, conversationId: string): Promise<void> {
+    const conv = await this.prisma.aiConversation.findFirst({
+      where: { id: conversationId, userId },
+    });
+    if (!conv) {
+      throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: '会话不存在' });
+    }
+    await this.prisma.aiConversation.delete({ where: { id: conv.id } });
+  }
+
   // ─────────────────────────────────────────────────────────
   // 问答（SSE，D-03/D-06/D-07/D-08）
   // ─────────────────────────────────────────────────────────

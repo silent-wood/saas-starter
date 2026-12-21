@@ -162,3 +162,46 @@ describe('AiService.listDocuments', () => {
     expect(aiDocument.findMany.mock.calls[0][0]).toMatchObject({ skip: 200, take: 100 });
   });
 });
+
+describe('AiService.removeConversation（14 §9 v1.1）', () => {
+  let service: AiService;
+  let aiConversation: { findFirst: Mock; delete: Mock };
+
+  beforeEach(async () => {
+    aiConversation = { findFirst: vi.fn(), delete: vi.fn() };
+
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        AiService,
+        { provide: PRISMA, useValue: { aiConversation } },
+        { provide: STORAGE, useValue: storageStub },
+        { provide: AiLlmService, useValue: {} },
+        { provide: QuotaService, useValue: {} },
+        { provide: QueueService, useValue: {} },
+      ],
+    }).compile();
+
+    service = moduleRef.get(AiService);
+  });
+
+  it('归属命中：findFirst 按 id+userId 校验，delete 按 id 执行（消息由 DB 级联清，不显式 deleteMany）', async () => {
+    aiConversation.findFirst.mockResolvedValue({ id: 'conv-1', userId: 'u1' });
+
+    await service.removeConversation('u1', 'conv-1');
+
+    expect(aiConversation.findFirst).toHaveBeenCalledWith({
+      where: { id: 'conv-1', userId: 'u1' },
+    });
+    expect(aiConversation.delete).toHaveBeenCalledWith({ where: { id: 'conv-1' } });
+  });
+
+  it('他人的会话与不存在同一 404（不泄露存在性），且不产生任何删除副作用', async () => {
+    aiConversation.findFirst.mockResolvedValue(null);
+
+    // 404 语义：HTTP 状态与 code 均与 listMessages/removeDocument 同源
+    const err = await service.removeConversation('u1', 'conv-other').catch((e) => e);
+    expect(err.getStatus()).toBe(404);
+    expect(err.response).toMatchObject({ code: 'NOT_FOUND', message: '会话不存在' });
+    expect(aiConversation.delete).not.toHaveBeenCalled();
+  });
+});
