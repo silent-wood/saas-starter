@@ -27,7 +27,22 @@ export const tenantContext = new AsyncLocalStorage<{ tenantId: string }>();
  * 才建的表，现在列进来会引用不存在的模型名，编译不过，等建表时再补。
  * 新建含 tenant_id 的表后忘了加这里，隔离会静默失效：查询不报错、但跨租户返回数据。
  */
-const TENANT_SCOPE = new Set(['AiDocument', 'AiChunk', 'Resource', 'File', 'Notification']);
+const TENANT_SCOPE = new Set([
+  'AiDocument',
+  'AiChunk',
+  'AiConversation',
+  'AiMessage',
+  'UsageMonthly',
+  'Resource',
+  'File',
+  'Notification',
+  'Subscription',
+  'SubscriptionEvent',
+  'Invoice',
+  // GatewayTransaction / PaymentIdempotency / ReconcileDiff 刻意不加：
+  // 渠道与运维域基建表（ReconcileDiff 表无 tenantId 列，进白名单会注入不存在的过滤），
+  // 用户接口永不暴露，读写显式带 tenantId
+]);
 
 /**
  * 为什么不把 Membership 放进白名单？

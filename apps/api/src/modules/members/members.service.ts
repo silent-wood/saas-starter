@@ -30,6 +30,7 @@ import { tenantContext } from '../../prisma/tenant.extension.ts';
 import { MailService } from '../../common/mail/mail.service.ts';
 import { TokenService } from '../auth/token.service.ts';
 import { NotificationsService } from '../notifications/notifications.service.ts';
+import { EntitlementsService } from '../billing/entitlements.service.ts';
 
 /** 邀请有效期 7 天。与 MailService 里文案的「7 天内有效」必须同步 */
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -88,6 +89,7 @@ export class MembersService {
     private readonly mail: MailService,
     private readonly token: TokenService,
     private readonly config: ConfigService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   // ───────────── 读 ─────────────
@@ -163,6 +165,10 @@ export class MembersService {
       }
       // removed 放行：接受时复用原行改回 active（@@unique(tenantId,userId) 决定只能复用）
     }
+
+    // 18 §2 权益联动：席位预检。excludeEmail 把同邮箱将被复用轮换的 pending 邀请
+    // 从占用计数里排除——轮换不新增占用，不该因计数虚高被拦
+    await this.entitlements.assertSeatQuota(tenantId, { excludeEmail: email });
 
     const { row, token } = await this.upsertPendingInvite({
       tenantId,

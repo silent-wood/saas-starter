@@ -101,6 +101,17 @@ export const envSchema = z
     SMTP_HOST: z.string().optional(),
     // 大模型调用密钥，M4 用于 RAG 问答与向量化
     LLM_API_KEY: z.string().optional(),
+    LLM_BASE_URL: z.url().default('https://api.deepseek.com/v1'),
+    LLM_MODEL: z.string().optional(),
+    EMBEDDING_API_KEY: z.string().optional(),
+    EMBEDDING_BASE_URL: z.url().default('https://api.siliconflow.cn/v1'),
+    EMBEDDING_MODEL: z.string().default('BAAI/bge-m3'),
+    // 检索条数（D-06）
+    AI_RETRIEVAL_TOP_K: z.coerce.number().int().positive().default(5),
+    // Mock 支付网关背景失败率（0-1，默认0）。测试用确定性注入（fail-next）
+    MOCK_GATEWAY_FAIL_RATE: z.coerce.number().min(0).max(1).default(0),
+    // dev 演示端点开关。非生产默认启动；生产序显示true 才注册DevModule
+    ENABLE_DEV_ENDPOINTS: booleanFromEnv,
   })
   // 依赖校验：只要不是 dev 模式就必须有真实发信能力，否则注册流程会卡在发信环节
   .superRefine((env, ctx) => {

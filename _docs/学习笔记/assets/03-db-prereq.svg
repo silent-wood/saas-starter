@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 440">
+  <defs>
+    <marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 Z" fill="#1A56DB"/>
+    </marker>
+  </defs>
+  <g font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif">
+    <rect width="720" height="440" fill="#FFFFFF"/>
+    <text x="360" y="26" text-anchor="middle" font-size="15" font-weight="700" fill="#1E293B">第 3 步 · 数据库前置：扩展 → 表 → 索引</text>
+
+    <rect x="40" y="44" width="640" height="76" rx="8" fill="#EFF6FF" stroke="#1A56DB"/>
+    <text x="56" y="68" font-size="12.5" font-weight="700" fill="#1A56DB">① init 迁移第 1 行：CREATE EXTENSION IF NOT EXISTS vector</text>
+    <text x="56" y="88" font-size="11" fill="#1E293B">pgvector 随 migrate 装进库——Neon 控制台不需要手动开扩展</text>
+    <text x="56" y="106" font-size="10" fill="#94A3B8">AI 域模型在 schema 里预先建好，就是为了让首个 migration 把扩展一并带上</text>
+    <line x1="360" y1="120" x2="360" y2="136" stroke="#1A56DB" stroke-width="2" marker-end="url(#ar)"/>
+
+    <rect x="40" y="140" width="640" height="94" rx="8" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <text x="56" y="164" font-size="12.5" font-weight="700" fill="#1E293B">② 迁移 20261216043500_m4_ai_domain：一次建 5 张表</text>
+    <text x="56" y="184" font-size="11" fill="#1E293B">ai_documents / ai_chunks / ai_conversations / ai_messages / usage_monthly</text>
+    <text x="56" y="202" font-size="11" fill="#B45309">ai_chunks.embedding 建表即 vector(1024)——方案预埋 1536（OpenAI 口径），</text>
+    <text x="56" y="219" font-size="11" fill="#B45309">bge-m3 输出 1024（S-02）；本库因 baseline 修复直接建成 1024，ALTER 未再需要</text>
+    <line x1="360" y1="234" x2="360" y2="250" stroke="#1A56DB" stroke-width="2" marker-end="url(#ar)"/>
+
+    <rect x="40" y="254" width="640" height="82" rx="8" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <text x="56" y="278" font-size="12.5" font-weight="700" fill="#1E293B">③ ivfflat 索引：别和 migrate dev 对抗</text>
+    <text x="56" y="298" font-size="11" fill="#1E293B">手补的 CREATE INDEX 会被 migrate dev 的 diff 自动 DROP（产物 20261216044428）</text>
+    <text x="56" y="316" font-size="11" fill="#15803D">演示量级（数百 chunk）顺序扫描够用；生产走 migrate deploy 后手工重建</text>
+    <line x1="360" y1="336" x2="360" y2="352" stroke="#1A56DB" stroke-width="2" marker-end="url(#ar)"/>
+
+    <rect x="40" y="356" width="640" height="64" rx="8" fill="#FFFBEB" stroke="#B45309"/>
+    <text x="56" y="380" font-size="12.5" font-weight="700" fill="#B45309">换 embedding 模型 = 三处同步</text>
+    <text x="56" y="400" font-size="11" fill="#1E293B">EMBED_DIMS（ai-llm.service）+ schema 的 vector(N) + 新迁移 —— 漏一处真调写库即报</text>
+    <text x="56" y="414" font-size="10.5" fill="#B45309">「expected 1024 dimensions, got xxx」；Unsupported 列写入走 $executeRaw ::vector</text>
+  </g>
+</svg>

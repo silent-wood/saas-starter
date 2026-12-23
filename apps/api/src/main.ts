@@ -9,7 +9,8 @@
 // Prisma 连到 localhost 默认端口，所有查库请求 500。而 `nest start` 看不出问题，
 // 因为 Nest CLI 自己加载了 .env 并让子进程继承 —— 典型的「dev 正常、上线即挂」。
 // 生产环境用真实环境变量时，dotenv 不会覆盖已存在的值，行为不变。
-import 'dotenv/config';
+// 环境文件按 NODE_ENV 独占加载：production → .env.production，其余 → .env（见 load-env.ts）。
+import './config/load-env.ts';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';

@@ -20,10 +20,13 @@ export const PERMISSIONS = {
   'member.disable': ['admin', 'owner'],
   'member.remove': ['admin', 'owner'],
   'member.transfer_owner': ['owner'], // 转让仅 owner
-  'billing.view': ['owner'],
-  'billing.subscribe': ['owner'],
-  'billing.refund': ['owner'],
+
+  'billing.view': ['member', 'admin', 'owner'], // 订阅页全员可读
+  'billing.subscribe': ['admin', 'owner'], // 试用 / 支付 / 续费
+  'billing.cancel': ['owner'], // 取消
+  'billing.refund': ['owner'], // 退款
   'tenant.update': ['admin', 'owner'],
+  'knowledge.manage': ['admin', 'owner'], // 知识库上传/删除 owner/admin，问答全员（问答不设权限点，登录即可）
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;

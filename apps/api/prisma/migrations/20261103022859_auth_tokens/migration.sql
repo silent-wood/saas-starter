@@ -1,9 +1,6 @@
 -- CreateEnum
 CREATE TYPE "EmailTokenType" AS ENUM ('verify_email', 'reset_password');
 
--- DropIndex
-DROP INDEX "ai_chunks_embedding_idx";
-
 -- CreateTable
 CREATE TABLE "email_tokens" (
     "id" TEXT NOT NULL,

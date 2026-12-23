@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from '@
 import { ResourcesService } from './resources.service.ts';
 import {
   attachmentBindSchema,
-  type AttachmentBingInput,
+  type AttachmentBindInput,
   AttachmentListResult,
   AUDIT_ACTIONS,
   type ResourceCreateInput,
@@ -72,7 +72,7 @@ export class ResourcesController {
   // 不标 @Roles：member 可以为资源传附件
   bindAttachment(
     @Param('id') id: string,
-    @Body({ schema: attachmentBindSchema }) body: AttachmentBingInput,
+    @Body({ schema: attachmentBindSchema }) body: AttachmentBindInput,
   ): Promise<AttachmentListResult> {
     return this.resources.bindAttachment(id, body.fileId);
   }

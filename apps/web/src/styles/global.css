@@ -182,3 +182,93 @@ body {
     transform: translateX(var(--tenant-shift, 0px));
   }
 }
+
+/**
+ * 应用壳撑满视口（AI 助手页「底部空白一大片」的根因）：
+ * pro-layout@7.22（antd 6）的 .ant-pro-layout 高度是内容自适应（min-height: 0），
+ * 而子层 .ant-layout 只声明了 min-height: 100% —— 百分比高度解析不了「高度不定」
+ * 的父级，整条链收成内容高（视口 731 时壳只有 637），视口以下露出灰底。
+ * height: 100vh 给了定值后 min-height: 100% 重新可解析，链路传导到底；
+ * 内容超过视口的页面不受影响（min-height 允许向下生长，body 照常滚动）。
+ */
+.ant-pro-layout {
+  height: 100vh;
+}
+
+/**
+ * 折叠态菜单图标修复（「侧边栏折叠后图标不居中 / 菜单没有图标」的根因）：
+ * antd 折叠菜单的约定是图标作为 Menu.Item 的 icon prop、独立于文字结构，
+ * 折叠时淡出 .ant-menu-title-content 只藏文字：
+ *   .ant-menu-inline-collapsed > .ant-menu-item > .ant-menu-title-content
+ *   { width: 0; opacity: 0; overflow: hidden }
+ * 但 pro-layout 把「图标 + 文字」整体作为 label 传入（BaseMenu.js getMenuItemPath），
+ * 图标被包进 title-content 一起被藏——只剩选中项的左侧色条，看起来像「图标错位/丢失」。
+ * pro-layout 自身规则只恢复了宽度（.ant-pro-base-menu-vertical
+ * .ant-menu-title-content:first-child { width: 100% }），漏了 opacity。
+ * 此处补齐：特异性 0-4-0 压过 antd 规则的 0-3-0（:where 前缀不计分），不用 !important；
+ * 文字的隐藏由 pro-layout 自己的 item-title-collapsed 规则承担，恢复后不泄漏文字（已实测）。
+ */
+.ant-pro-sider-menu.ant-menu.ant-menu-inline-collapsed .ant-menu-title-content {
+  opacity: 1;
+}
+
+/**
+ * 折叠态 logo 垂直居中修复（「折叠后 logo 不居中」的真正根因）：
+ * pro-layout 源码（SiderMenu/style）给折叠态 logo 区写死了
+ *   .ant-pro-sider-logo-collapsed { flex-direction: column-reverse; padding: 12 }
+ * —— 本意是折叠时竖排「logo + 应用图标」，但本项目 logo 区只有一个 28px 的
+ * logo 图片：column-reverse 的主轴自下而上，主轴起点在底部，单一子元素被
+ * 钉在 56px 带子的最底（顶部空 27px、底部空 1px），视觉上下沉。
+ * 修复：主轴改居中（水平方向 align-items: center 已由 antd 提供）。
+ * 特异性 0-3-0 压过 CSS-in-JS 注入的 0-2-0，不用 !important。
+ */
+.ant-pro-sider.ant-pro-sider-collapsed .ant-pro-sider-logo-collapsed {
+  justify-content: center;
+}
+
+/**
+ * AI 助手页满高链路（配合 .ant-pro-layout 高度修复）：
+ * PageContainer → page-header → header-footer → Tabs → tabpane 每层都是
+ * 内容自适应，高度必须逐层显式传递，ChatTab 的 h-full 才有基准可解析。
+ * 只挂在 AI 页根节点（.ai-page-full）上，不影响其他页面的自然流式布局。
+ *
+ * antd 6.6.8 的 Tabs DOM 与 5.x 不同（实测确认）：
+ *   .ant-tabs > .ant-tabs-nav + .ant-tabs-body-holder（flex:1 自带）
+ *     > .ant-tabs-body > .ant-tabs-content（role=tabpanel，即面板本身）
+ * 5.x 的 .ant-tabs-content-holder / .ant-tabs-tabpane 在 6.x 已不存在；
+ * 断链点是 body-holder 虽被 flex 拉满但内部 body/content 仍是内容高。
+ *
+ * 根节点必须用视口 calc 而非 height:100%：.ai-page-full 的祖先
+ * （.ant-pro-layout-content / .ant-pro-layout-container / Outlet 包裹层
+ * .flex-1.p-6）全是内容自适应高——百分比解析不出定值，列表一长整条链
+ * 跟着撑破视口变成整页滚动（知识库 mock 20 条时实测 1667/731）。
+ * 104 = 顶栏 56 + Outlet 包裹层上下 padding 24×2，与实测吻合
+ * （731−104=627，卡片 top=80 bottom=707+24=731）。
+ */
+.ai-page-full {
+  height: calc(100vh - 104px);
+}
+
+.ai-page-full .ant-page-header {
+  height: 100%;
+}
+
+.ai-page-full .ant-page-header-footer {
+  height: 100%;
+}
+
+.ai-page-full .ant-tabs {
+  height: 100%;
+}
+
+.ai-page-full .ant-tabs-body-holder {
+  min-height: 0;
+}
+
+.ai-page-full .ant-tabs-body {
+  height: 100%;
+}
+
+.ai-page-full .ant-tabs-content {
+  height: 100%;
+}

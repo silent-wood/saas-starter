@@ -2,7 +2,8 @@
 CREATE TYPE "FileStatus" AS ENUM ('pending', 'ready');
 
 -- CreateEnum
-CREATE TYPE "FilePurpose" AS ENUM ('avatar', 'logo', 'attachment');
+-- knowledge 值：真实库中已存在（M4 前置准备时先行推入），此处补齐以与库一致
+CREATE TYPE "FilePurpose" AS ENUM ('avatar', 'logo', 'attachment', 'knowledge');
 
 -- CreateTable
 CREATE TABLE "files" (

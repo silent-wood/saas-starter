@@ -186,6 +186,8 @@ model AiDocument {
   updatedAt    DateTime    @updatedAt @map("updated_at")
 
   chunks AiChunk[]
+  // 删文件级联删文档（含 chunks）
+  file         File         @relation("KnowledgeDocs", fields: [fileId], references: [id],  onDelete:  Cascade)
 
   @@index([tenantId]) // 建模纪律 2：租户表必备 tenant_id 索引
   @@map("ai_documents")
@@ -200,7 +202,7 @@ model AiChunk {
   seq        Int // 片段序号
   content    String // 片段文本（引用展示）
   // 可空：切片先入库、向量化完成后再回填
-  embedding  Unsupported("vector(1536)")?
+  embedding  Unsupported("vector(1024)")?
   tokenCount Int                          @map("token_count")
   createdAt  DateTime                     @default(now()) @map("created_at")
 
@@ -332,6 +334,7 @@ enum FilePurpose {
   avatar
   logo
   attachment
+  knowledge
 }
 
 // 每个字段的读法：字段名  类型  属性1 属性2 ...（类型必填，属性可选、顺序无关）
@@ -393,6 +396,8 @@ model File {
   chunkSize   Int?    @map("chunk_size")
   // 总片数 = ceil(sizeBytes / chunkSize)。complete 收齐校验与清理扫描都靠它
   totalParts  Int?    @map("total_parts")
+  // 知识库文档回指（ai_documents.file_id 的 FK 对端）
+  knowledgeDocs   AiDocument[]  @relation("KnowledgeDocs")
 
   // 表级属性（双 @@，作用于整张表）：
   // @@index = 建二级索引加速查询；括号里是列组合，顺序有讲究（最左前缀）
@@ -440,6 +445,264 @@ model Notification {
   @@index([userId, tenantId, readAt])
   // @@map 表示映射的表名
   @@map("notifications")
+}
+
+enum AiMessageRole {
+  user
+  assistant
+}
+
+// streaming: SSE 进行中；succeeded: 完成（含 devMode 模板，14 §8-4）；failed: 失败
+enum AiMessageStatus {
+  streaming
+  succeeded
+  failed
+  degraded
+}
+// 计量维度（15 §5）。M4 仅 ai_calls
+enum UsageMetric {
+  ai_calls
+}
+
+model AiConversation {
+  id          String      @id                 @default(cuid())
+  tenantId    String      @map("tenant_id")   @db.VarChar(32)
+  userId      String      @map("user_id")     @db.VarChar(32)
+  // 首问截断段生成，仅列表展示用
+  title       String      @db.VarChar(100)
+  createdAt   DateTime    @default(now())     @map("created_at")
+  updatedAt   DateTime    @updatedAt          @map("updated_at")
+
+  messages    AiMessage[]
+
+  @@index([tenantId, userId, updatedAt])  // 会话列表：本人最近在前
+  @@map("ai_conversations")
+}
+
+// 15 §2 计量事实源 = status='succeeded' 且当月（UTC）
+model AiMessage {
+  id             String          @id @default(cuid())
+  tenantId       String          @map("tenant_id") @db.VarChar(32)
+  conversationId String          @map("conversation_id") @db.VarChar(32)
+  userId         String          @map("user_id") @db.VarChar(32)
+  role           AiMessageRole
+  content        String          @db.Text
+  status         AiMessageStatus @default(streaming)
+  // 引用片段（AiCitation[] 的 JSON）；user 消息恒 NULL
+  citations      Json?
+  // 真调模式 usage 统计，M4 不采集恒 NULL（14 §8-3）
+  tokensIn       Int?            @map("tokens_in")
+  tokensOut      Int?            @map("tokens_out")
+  createdAt      DateTime        @default(now()) @map("created_at")
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt]) // 历史回读按时间升序
+  @@map("ai_messages")
+}
+
+// 高频读缓存 + 原子扣减载体（15 §4/§5）；ai_messages 是事实源，稳态相等。
+// 月行不存在 = 当月尚未使用，跨月换行即新行、无需定时重置
+model UsageMonthly {
+  id        String      @id @default(cuid())
+  tenantId  String      @map("tenant_id") @db.VarChar(32)
+  metric    UsageMetric @default(ai_calls)
+  // YYYY-MM（UTC 自然月）
+  period    String      @db.VarChar(7)
+  used      Int         @default(0)
+  // 月初套餐快照：M5 写入，M4 不填
+  limitSnapshot Int?    @map("limit_snapshot")
+  createdAt DateTime    @default(now()) @map("created_at")
+  updatedAt DateTime    @updatedAt @map("updated_at")
+
+  @@unique([tenantId, metric, period])
+  @@map("usage_monthly")
+}
+
+// ─────────────────────────────────────────────────────────────
+// 计费域（M5，18 方案）。字段以《数据库设计与数据字典》§3.4 为唯一事实源
+// ─────────────────────────────────────────────────────────────
+enum SubStatus {
+  none
+  trialing
+  active
+  past_due
+  canceled
+  expired
+}
+
+enum TriggerSource {
+  user
+  system
+  job
+  gateway_callback
+}
+
+enum InvoiceStatus {
+  paid
+  refunded
+  void
+  failed
+}
+
+enum GatewayTxnType {
+  charge
+  refund
+}
+
+enum GatewayTxnStatus {
+  success
+  failed
+}
+
+enum IdemStatus {
+  processing
+  completed
+  failed
+}
+
+enum DiffType {
+  channel_only
+  system_only
+  amount_mismatch
+  status_mismatch
+}
+
+enum DiffStatus {
+  pending
+  explained
+}
+
+// plans: 套餐字段，seed 从 shared PLANS 常量 upsert
+model Plan {
+  id                String      @id @default(cuid())
+  code              String      @unique @db.VarChar(20)
+  name              String      @db.VarChar(50)
+  priceCents        Int         @map("price_cents")
+  seatLimit         Int         @map("seat_limit")
+  aiQuotaMonthly    Int         @map("ai_quota_monthly")
+  storageLimitMb    Int         @map("storage_limit_mb")
+  trialDays         Int         @default(0) @map("trial_days")
+  isActive          Boolean     @default(true) @map("is_active")
+  createdAt         DateTime    @default(now()) @map("created_at")
+  updatedAt         DateTime    @updatedAt @map("updated_at")
+
+  subscriptions     Subscription[]
+
+  @@map("plans")
+}
+
+// subscriptions: 每租户一行，状态流转复用此行
+model Subscription {
+  id                String        @id @default(cuid())
+  tenantId          String        @unique @map("tenant_id") @db.VarChar(32)
+  planId            String        @map("plan_id")
+  status            SubStatus     @default(none)
+  trialStartedAt    DateTime?     @map("trial_started_at")
+  trialEndsAt       DateTime?     @map("trial_ends_at")
+  currentPeriodStart  DateTime?   @map("current_period_start")
+  currentPeriodEnd   DateTime? @map("current_period_end")
+  graceDeadline      DateTime? @map("grace_deadline")
+  canceledAt         DateTime? @map("canceled_at")
+  cancelMode         String?   @map("cancel_mode") @db.VarChar(10)
+  canceledReason     String?   @map("canceled_reason") @db.VarChar(200)
+  updatedBy          String?   @map("updated_by")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  plan   Plan                @relation(fields: [planId], references: [id])
+  events SubscriptionEvent[]
+
+  @@map("subscriptions")
+}
+
+// subscription_events：迁移留痕，(idem_key, to_status) 复合唯一 = 数据库层兜底幂等
+model SubscriptionEvent {
+  id             String        @id @default(cuid())
+  tenantId       String        @map("tenant_id") @db.VarChar(32)
+  subscriptionId String        @map("subscription_id")
+  fromStatus     SubStatus     @map("from_status")
+  toStatus       SubStatus     @map("to_status")
+  triggerSource  TriggerSource @map("trigger_source")
+  idemKey        String?       @map("idem_key") @db.VarChar(120)
+  invoiceId      String?       @map("invoice_id")
+  detail         Json?
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([idemKey, toStatus])
+  @@index([tenantId, createdAt])
+  @@map("subscription_events")
+}
+
+// invoices：账单。idem_key UNIQUE 是三层防重的第二层
+model Invoice {
+  id           String        @id @default(cuid())
+  tenantId     String        @map("tenant_id") @db.VarChar(32)
+  invoiceNo    String        @unique @map("invoice_no") @db.VarChar(20)
+  planCode     String        @map("plan_code") @db.VarChar(20)
+  periodStart  DateTime      @map("period_start")
+  periodEnd    DateTime      @map("period_end")
+  amountCents  Int           @map("amount_cents") // >0 由 service 校验（资损规则②前置）
+  status       InvoiceStatus @default(paid)
+  idemKey      String        @unique @map("idem_key") @db.VarChar(120)
+  gatewayTxnNo String?       @map("gateway_txn_no") @db.VarChar(64)
+  paidAt       DateTime?     @map("paid_at")
+  refundedAt   DateTime?     @map("refunded_at")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  @@index([tenantId, createdAt])
+  @@map("invoices")
+}
+
+// gateway_transactions：模拟渠道流水（对账的「渠道侧」）。
+// 刻意【不】进租户白名单：渠道域基建数据，用户接口永不暴露，读写显式带 tenantId
+model GatewayTransaction {
+  id          String           @id @default(cuid())
+  txnNo       String           @unique @map("txn_no") @db.VarChar(64)
+  tenantId    String           @map("tenant_id") @db.VarChar(32)
+  type        GatewayTxnType
+  amountCents Int              @map("amount_cents")
+  status      GatewayTxnStatus
+  refIdemKey  String?          @map("ref_idem_key") @db.VarChar(120)
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt])
+  @@map("gateway_transactions")
+}
+
+// payment_idempotency：幂等记录 + 响应快照。同样不进白名单（键本身含租户维度）
+model PaymentIdempotency {
+  id             String     @id @default(cuid())
+  idemKey        String     @unique @map("idem_key") @db.VarChar(120)
+  tenantId       String     @map("tenant_id") @db.VarChar(32)
+  requestHash    String     @map("request_hash") @db.VarChar(64)
+  resultSnapshot Json       @map("result_snapshot")
+  status         IdemStatus @default(processing)
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  @@index([tenantId, updatedAt])
+  @@map("payment_idempotency")
+}
+
+// reconcile_diffs：对账差异（pending 超 24h 触发资损告警，四规则之四）
+model ReconcileDiff {
+  id            String     @id @default(cuid())
+  reconcileDate DateTime   @map("reconcile_date") @db.Date
+  diffType      DiffType   @map("diff_type")
+  gatewayTxnNo  String?    @map("gateway_txn_no") @db.VarChar(64)
+  invoiceId     String?    @map("invoice_id")
+  detail        Json?
+  status        DiffStatus @default(pending)
+  note          String?    @db.VarChar(500)
+  createdAt     DateTime   @default(now()) @map("created_at")
+  updatedAt     DateTime   @updatedAt @map("updated_at")
+
+  @@index([reconcileDate, status])
+  @@map("reconcile_diffs")
 }
 
 // ─────────────────────────────────────────────────────────────

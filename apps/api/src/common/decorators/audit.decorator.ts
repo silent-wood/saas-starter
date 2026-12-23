@@ -11,7 +11,7 @@ export const AUDIT_KEY = 'audit';
  * 审计对象的类型。**刻意不放进 shared**：它只有拦截器用，前端拿到也无从消费，
  * 放进契约包只会多一个没人用的联合类型。
  */
-export type AuditObjectType = 'member' | 'resource' | 'invite';
+export type AuditObjectType = 'member' | 'resource' | 'invite' | 'subscription' | 'invoice';
 
 export interface AuditMeta {
   /** 必填：拦截器靠它决定记什么动作，缺了就是「有记录没动作」，Prisma 会直接拒写 */

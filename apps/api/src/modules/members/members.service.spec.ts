@@ -8,6 +8,7 @@ import { tenantContext } from '../../prisma/tenant.extension.ts';
 import { MailService } from '../../common/mail/mail.service.ts';
 import { TokenService } from '../auth/token.service.ts';
 import { NotificationsService } from '../notifications/notifications.service.ts';
+import { EntitlementsService } from '../billing/entitlements.service.ts';
 
 /**
  * MembersService 单测。
@@ -143,6 +144,11 @@ describe('MembersService', () => {
         {
           provide: ConfigService,
           useValue: { getOrThrow: vi.fn(() => 'https://app.test') },
+        },
+        {
+          // 席位预检 mock 成放行；拦截分支由 quota.service.spec 与 e2e 覆盖
+          provide: EntitlementsService,
+          useValue: { assertSeatQuota: vi.fn() },
         },
       ],
     }).compile();

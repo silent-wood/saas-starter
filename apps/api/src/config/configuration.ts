@@ -59,4 +59,24 @@ export default () => ({
     // 只认字面量 'true'：'false' / '1' / 未设置一律按关闭处理，交给 schema 去拦截非法取值
     devMode: process.env.MAIL_DEV_MODE === 'true',
   },
+  // AI 双端点（14 方案 D-02）。key 缺失的能力降级 devMode；chat 与 embedding 互不绑定
+  ai: {
+    llm: {
+      apiKey: process.env.LLM_API_KEY ?? '',
+      baseUrl: process.env.LLM_BASE_URL ?? 'https://api.deepseek.com/v1',
+      model: process.env.LLM_MODEL ?? 'deepseek-chart',
+    },
+    embedding: {
+      apiKey: process.env.EMBEDDING_API_KEY ?? '',
+      baseUrl: process.env.EMBEDDING_BASE_URL ?? 'https://api.siliconflow.com/v1',
+      model: process.env.EMBEDDING_MODEL ?? 'BAAI/bge-m3',
+    },
+    retrievalTopK: Number(process.env.AI_RETRIEVAL_TOP_K),
+  },
+  // 计费域（18 方案）：Mock 网关失败率 + dev 端点注册开关（D-5/D-6）
+  billing: {
+    mockFailRate: Number(process.env.MOCK_GATEWAY_FAIL_RATE ?? 0),
+    devEndpoints:
+      process.env.NODE_ENV !== 'production' || process.env.ENABLE_DEV_ENDPOINTS === 'true',
+  },
 });
