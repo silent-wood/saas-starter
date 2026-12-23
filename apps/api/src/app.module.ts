@@ -23,6 +23,7 @@ import { SettingsModule } from './modules/settings/settings.module.ts';
 import { NotificationsModule } from './modules/notifications/notifications.module.ts';
 import { AiModule } from './modules/ai/ai.module.ts';
 import { BillingModule } from './modules/billing/billing.module.ts';
+import { DevModule } from './modules/dev/dev.module.ts';
 
 @Module({
   imports: [
@@ -63,6 +64,11 @@ import { BillingModule } from './modules/billing/billing.module.ts';
     NotificationsModule,
     AiModule,
     BillingModule,
+    // dev 演示端点（18 §6）：仅非生产或显式开关时注册，生产构建不挂载——
+    // 不留资金系统免鉴权注入口
+    ...(process.env.NODE_ENV !== 'production' || process.env.ENABLE_DEV_ENDPOINTS === 'true'
+      ? [DevModule]
+      : []),
   ],
   providers: [
     // 全局守卫注册在这里，而**不是** app.useGlobalGuards(new JwtAuthGuard())：

@@ -39,8 +39,8 @@ const TENANT_SCOPE = new Set([
   'Subscription',
   'SubscriptionEvent',
   'Invoice',
-  'ReconcileDiff',
-  // GatewayTransaction / PaymentIdempotency 刻意不加：渠道域基建表，
+  // GatewayTransaction / PaymentIdempotency / ReconcileDiff 刻意不加：
+  // 渠道与运维域基建表（ReconcileDiff 表无 tenantId 列，进白名单会注入不存在的过滤），
   // 用户接口永不暴露，读写显式带 tenantId
 ]);
 

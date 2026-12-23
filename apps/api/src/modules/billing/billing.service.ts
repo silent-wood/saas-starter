@@ -26,6 +26,16 @@ function requestHash(planCode: PlanCode): string {
 
 const HANGING_MS = 5 * 60_000;
 
+/**
+ * 幂等占位冲突信号：Postgres 唯一约束冲突（P2002）会 abort 整个事务，事务内
+ * 的后续查询全部报 25P03——冲突的决策必须抛到事务外做（AC-04 并发实测结论）。
+ */
+class IdemPendingError extends Error {
+  constructor(public readonly idemKey: string) {
+    super(`idem conflict: ${idemKey}`);
+  }
+}
+
 export interface SubscribeResult {
   outcome: 'paid' | 'failed';
   invoiceId?: string;
@@ -84,108 +94,123 @@ export class BillingService {
     // 自开事务直调 transitionInTx，绕过了 transition() 的 afterCommit——
     // 提交后必须补 afterTransition（权益缓存失效/快照/通知），见该方法注释
     let updated: SubscriptionWithPlan | null = null;
-    return this.prisma
-      .$transaction(async (tx) => {
-        // ── 幂等占位：P2002 = 同键重放 / 并发 ──
-        try {
-          await tx.paymentIdempotency.create({
+    /** reset=true 时走 UPDATE 重占位（占位行已存在，create 必再撞 P2002 死循环） */
+    const attempt = (reset = false): Promise<SubscribeResult> =>
+      this.prisma
+        .$transaction(async (tx) => {
+          // ── 幂等占位：P2002 = 同键重放 / 并发。冲突必须抛出事务外决策——
+          // 事务内继续查询会因 tx 已 abort 全部失败（并发实测 500）──
+          if (reset) {
+            await tx.paymentIdempotency.update({
+              where: { idemKey },
+              data: { status: 'processing', resultSnapshot: {} },
+            });
+          } else {
+            try {
+              await tx.paymentIdempotency.create({
+                data: {
+                  idemKey,
+                  tenantId,
+                  requestHash: hash,
+                  resultSnapshot: {},
+                  status: 'processing',
+                },
+              });
+            } catch (err) {
+              if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002')
+                throw new IdemPendingError(idemKey);
+              throw err;
+            }
+          }
+
+          // ── 锁订阅行：并发同键请求在此串行化 ──
+          await tx.$queryRaw`SELECT id FROM "subscriptions" WHERE "tenant_id" = ${tenantId} FOR UPDATE`;
+
+          // ── 调网关（Mock 用独立连接写渠道流水；事务回滚时渠道流水残留属预期
+          // ——真实渠道同理，由对账任务兜底，这正是对账存在的意义）──
+          const charge = await this.gateway.charge({
+            tenantId,
+            amountCents: plan.priceCents,
+            refIdemKey: idemKey,
+          });
+          if (charge.status === 'failed') {
+            await tx.paymentIdempotency.update({
+              where: { idemKey },
+              data: {
+                status: 'failed',
+                resultSnapshot: { outcome: 'failed', txnNo: charge.txnNo },
+              },
+            });
+            const sub = await tx.subscription.findUniqueOrThrow({ where: { tenantId } });
+            if (sub.status === 'active') {
+              updated = await this.subscriptions.transitionInTx(tx, tenantId, 'past_due', {
+                source: 'gateway_callback',
+                idemKey,
+              });
+            }
+            return { outcome: 'failed' as const, txnNo: charge.txnNo };
+          }
+          // ── 状态迁移 + 账单（账单 idemKey UNIQUE 是防重第二层）──
+          const now = new Date();
+          updated = await this.subscriptions.transitionInTx(tx, tenantId, 'active', {
+            source: 'user',
+            idemKey,
+            planId: plan.id,
+            actorId,
+          });
+          const invoiceNo = `INV-${now.toISOString().slice(0, 10).replaceAll('-', '')}-${randomBytes(3).toString('hex').toUpperCase()}`;
+          const invoice = await tx.invoice.create({
             data: {
-              idemKey,
               tenantId,
-              requestHash: hash,
-              resultSnapshot: {},
-              status: 'processing',
+              invoiceNo,
+              planCode,
+              periodStart: updated.currentPeriodStart ?? now,
+              periodEnd: updated.currentPeriodEnd ?? now,
+              amountCents: plan.priceCents,
+              status: 'paid',
+              idemKey,
+              gatewayTxnNo: charge.txnNo,
+              paidAt: now,
             },
           });
-        } catch (err) {
-          if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002'))
-            throw err;
-
-          const existing = await tx.paymentIdempotency.findUniqueOrThrow({ where: { idemKey } });
-          const verdict = resolveIdemConflict(existing, hash, Date.now());
-          if (verdict === 'replay') return existing.resultSnapshot as unknown as SubscribeResult;
-          if (verdict === 'conflict') {
-            bizError(
-              409,
-              ERROR_CODES.IDEMPOTENCY_CONFLICT,
-              '相同的支付请求正在处理中，请勿重复提交',
-            );
-          }
-          // reset：挂起 超 5分钟或者失败残留，重置占位继续本次处理
-          await tx.paymentIdempotency.update({
-            where: { idemKey },
-            data: { status: 'processing', resultSnapshot: {} },
-          });
-        }
-
-        // ── 锁订阅行：并发同键请求在此串行化 ──
-        await tx.$queryRaw`SELECT id FROM "subscriptions" WHERE "tenant_id" = ${tenantId} FOR UPDATE`;
-
-        // ── 调网关（Mock 用独立连接写渠道流水；事务回滚时渠道流水残留属预期
-        // ——真实渠道同理，由对账任务兜底，这正是对账存在的意义）──
-        const charge = await this.gateway.charge({
-          tenantId,
-          amountCents: plan.priceCents,
-          refIdemKey: idemKey,
-        });
-        if (charge.status === 'failed') {
-          await tx.paymentIdempotency.update({
-            where: { idemKey },
-            data: { status: 'failed', resultSnapshot: { outcome: 'failed', txnNo: charge.txnNo } },
-          });
-          const sub = await tx.subscription.findUniqueOrThrow({ where: { tenantId } });
-          if (sub.status === 'active') {
-            updated = await this.subscriptions.transitionInTx(tx, tenantId, 'past_due', {
-              source: 'gateway_callback',
-              idemKey,
-            });
-          }
-          return { outcome: 'failed' as const, txnNo: charge.txnNo };
-        }
-        // ── 状态迁移 + 账单（账单 idemKey UNIQUE 是防重第二层）──
-        const now = new Date();
-        updated = await this.subscriptions.transitionInTx(tx, tenantId, 'active', {
-          source: 'user',
-          idemKey,
-          planId: plan.id,
-          actorId,
-        });
-        const invoiceNo = `INV-${now.toISOString().slice(0, 10).replaceAll('-', '')}-${randomBytes(3).toString('hex').toUpperCase()}`;
-        const invoice = await tx.invoice.create({
-          data: {
-            tenantId,
+          const snapshot: SubscribeResult = {
+            outcome: 'paid',
+            invoiceId: invoice.id,
             invoiceNo,
-            planCode,
-            periodStart: updated.currentPeriodStart ?? now,
-            periodEnd: updated.currentPeriodEnd ?? now,
-            amountCents: plan.priceCents,
-            status: 'paid',
-            idemKey,
-            gatewayTxnNo: charge.txnNo,
-            paidAt: now,
-          },
+            txnNo: charge.txnNo,
+          };
+          await tx.paymentIdempotency.update({
+            where: { idemKey },
+            // SubscribeResult 是 interface（无隐式索引签名），写 Prisma Json 列需显式桥接
+            data: {
+              status: 'completed',
+              resultSnapshot: snapshot as unknown as Prisma.InputJsonValue,
+            },
+          });
+          return snapshot;
+        })
+        .then((result) => {
+          // 事务已提交：补权益缓存失效 / usage 快照 / 状态通知（replay 分支无迁移不触发）
+          if (updated) this.subscriptions.afterTransition(tenantId, updated);
+          return result;
         });
-        const snapshot: SubscribeResult = {
-          outcome: 'paid',
-          invoiceId: invoice.id,
-          invoiceNo,
-          txnNo: charge.txnNo,
-        };
-        await tx.paymentIdempotency.update({
-          where: { idemKey },
-          // SubscribeResult 是 interface（无隐式索引签名），写 Prisma Json 列需显式桥接
-          data: {
-            status: 'completed',
-            resultSnapshot: snapshot as unknown as Prisma.InputJsonValue,
-          },
-        });
-        return snapshot;
-      })
-      .then((result) => {
-        // 事务已提交：补权益缓存失效 / usage 快照 / 状态通知（replay 分支无迁移不触发）
-        if (updated) this.subscriptions.afterTransition(tenantId, updated);
-        return result;
+
+    try {
+      return await attempt();
+    } catch (err) {
+      if (!(err instanceof IdemPendingError)) throw err;
+      // 事务已回滚，事务外读占位行决策（AC-04：并发后到者串行读首者快照）
+      const existing = await this.prisma.paymentIdempotency.findUniqueOrThrow({
+        where: { idemKey },
       });
+      const verdict = resolveIdemConflict(existing, hash, Date.now());
+      if (verdict === 'replay') return existing.resultSnapshot as unknown as SubscribeResult;
+      if (verdict === 'conflict') {
+        bizError(409, ERROR_CODES.IDEMPOTENCY_CONFLICT, '相同的支付请求正在处理中，请勿重复提交');
+      }
+      // reset：挂起超 5 分钟或失败残留，重置占位后重试一次（UPDATE 重占位）
+      return attempt(true);
+    }
   }
 
   /**
