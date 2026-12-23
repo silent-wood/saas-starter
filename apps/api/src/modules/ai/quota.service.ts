@@ -1,8 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PRISMA } from '../../prisma/prisma.module.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
-import { QUOTA_LIMITS } from '@saas/shared';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
+import { EntitlementsService } from '../billing/entitlements.service.ts';
 
 /** 当月 period 标识：YYYY-MM。跨月换航即新行，无需定时重置 */
 export function currentPeriod(now = new Date()): string {
@@ -12,14 +12,19 @@ export function currentPeriod(now = new Date()): string {
 /**
  * 月度配额：usage_monthly 是原子扣减载体，ai_messages 是事实源。
  * 稳态不变式：used == 当月 succeeded 次数——预扣 1、失败回退 1 保证并发下成立。
+ * 18 §2 权益联动：月度上限从 shared Free 常量改读订阅权益（EntitlementsService
+ * 60s 缓存 + 订阅变更主动失效）；无订阅行的租户解析结果与旧常量数值一致（20）。
  */
 @Injectable()
 export class QuotaService {
-  constructor(@Inject(PRISMA) private readonly prisma: ExtendedPrismaClient) {}
+  constructor(
+    @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
+    private readonly entitlements: EntitlementsService,
+  ) {}
 
-  /** 月度上限：取shared free 档常量，订阅联动后改读 limitSnapshot */
-  limit(): number {
-    return QUOTA_LIMITS.aiQueriesPerMonth.free;
+  /** 月度上限：订阅联动后改读 limitSnapshot */
+  private async limit(tenantId: string): Promise<number> {
+    return (await this.entitlements.get(tenantId)).aiQuotaMonthly;
   }
 
   /** 当前用量。月行不存在 = 0（当月未使用） */
@@ -36,7 +41,7 @@ export class QuotaService {
       },
       select: { used: true },
     });
-    return { used: row?.used ?? 0, limit: this.limit() };
+    return { used: row?.used ?? 0, limit: await this.limit(tenantId) };
   }
 
   /**
@@ -46,7 +51,7 @@ export class QuotaService {
    */
   async reserve(tenantId: string): Promise<boolean> {
     const period = currentPeriod();
-    const limit = this.limit();
+    const limit = await this.limit(tenantId);
     // 原子扣减的关键：把「没超限」写进 UPDATE 的 WHERE——check-then-update
     // 两步在并发下会双双通过 check 造成超卖；单条 UPDATE 由行锁保证串行
     const updated = await this.prisma.usageMonthly.updateMany({

@@ -6,9 +6,10 @@ import { AiService } from './ai.service.ts';
 import { QuotaService } from './quota.service.ts';
 import { AiLlmService } from './ai-llm.service.ts';
 import { AiIngestProcessor } from './ai-ingest.processor.ts';
+import { BillingModule } from '../billing/billing.module.ts';
 
 @Module({
-  imports: [QueueModule, StorageModule],
+  imports: [QueueModule, StorageModule, BillingModule],
   controllers: [AiController],
   providers: [AiService, QuotaService, AiLlmService, AiIngestProcessor],
   exports: [],

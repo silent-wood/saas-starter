@@ -23,6 +23,8 @@ import { tenantContext } from '../../prisma/tenant.extension.ts';
 import { listParts, removeSession, writePart } from './chunk-store.ts';
 import { sequentialPartStream } from './sequential-part-stream.ts';
 import { Readable } from 'node:stream';
+import { EntitlementsService } from '../billing/entitlements.service.ts';
+import { requireTenantId } from '../billing/billing-context.ts';
 
 /** presign / 预签名读写 URL 有效期（方案 AC-03/06：10 分钟） */
 export const PRESIGN_TTL_SECONDS = 600;
@@ -47,6 +49,7 @@ export class FilesService {
   constructor(
     @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
     @Inject(STORAGE) private readonly storage: StorageAdapter,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   /**
@@ -73,6 +76,9 @@ export class FilesService {
         });
       }
     }
+    // 18 §2 权益联动：存储配额预检——used 为租户文件字节总和，incoming 为本次声明大小。
+    // 放在资源校验之后：先判「有没有资格操作这个资源」（404 不泄露），再判配额（403）
+    await this.entitlements.assertStorageQuota(requireTenantId(), input.sizeBytes);
 
     // 扩展名：优先 originalName 的合法后缀，否则按 mime 映射兜底。
     // 不信任用户传的完整 key（方案 §4.3-3）——客户端只给名字，key 永远服务端拼
@@ -260,6 +266,9 @@ export class FilesService {
         message: '资源不存在',
       });
     }
+    // 分片 init 同为写前入口：不拦则超大文件可借分片链路绕过配额（与 presign 同口径）
+    await this.entitlements.assertStorageQuota(requireTenantId(), input.sizeBytes);
+
     const chunkSize = MULTIPART_THRESHOLD; // 片大小服务端裁定，前端不自定
     const totalParts = Math.ceil(input.sizeBytes / chunkSize);
     const ext = this.resolveExt(input.originalName, input.mimeType);

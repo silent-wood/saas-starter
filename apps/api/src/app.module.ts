@@ -22,6 +22,7 @@ import { FilesModule } from './modules/files/files.module.ts';
 import { SettingsModule } from './modules/settings/settings.module.ts';
 import { NotificationsModule } from './modules/notifications/notifications.module.ts';
 import { AiModule } from './modules/ai/ai.module.ts';
+import { BillingModule } from './modules/billing/billing.module.ts';
 
 @Module({
   imports: [
@@ -61,6 +62,7 @@ import { AiModule } from './modules/ai/ai.module.ts';
     SettingsModule,
     NotificationsModule,
     AiModule,
+    BillingModule,
   ],
   providers: [
     // 全局守卫注册在这里，而**不是** app.useGlobalGuards(new JwtAuthGuard())：

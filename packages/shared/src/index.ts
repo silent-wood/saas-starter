@@ -31,3 +31,4 @@ export * from './contracts/files.js';
 export * from './contracts/settings.js';
 export * from './contracts/notification.js';
 export * from './contracts/ai.js';
+export * from './contracts/billing.js';

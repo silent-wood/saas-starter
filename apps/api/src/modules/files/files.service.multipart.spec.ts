@@ -11,6 +11,7 @@ import { FilesService } from './files.service.ts';
 import { listParts } from './chunk-store.ts';
 import type { StorageAdapter } from '../../common/storage/storage.service.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
+import type { EntitlementsService } from '../billing/entitlements.service.ts';
 
 // mock 掉 chunk-store：出参的 uploadedParts 以「目录实存」为准，单测注入固定值
 vi.mock('./chunk-store.ts', () => ({
@@ -37,6 +38,7 @@ function buildService(row: unknown) {
   const service = new FilesService(
     prisma as unknown as ExtendedPrismaClient,
     {} as StorageAdapter, // 构造器注入占位，getMultipartParts 不触存储
+    {} as EntitlementsService, // 同上，getMultipartParts 不触权益
   );
   return { prisma, service };
 }

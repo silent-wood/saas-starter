@@ -1,0 +1,46 @@
+/**
+ * 订阅域通知出口：站内信收件人 = 本租户 owner + admin（活跃）。
+ * 状态迁移与资损告警共用；告警走 category 'alert'（邮件偏好恒开，11 方案归一）。
+ * notify 内部落库 + 邮件分支均不影响调用方主流程（fire-and-forget 语义由调用方控制）。
+ */
+
+import { Inject, Injectable } from '@nestjs/common';
+import { PRISMA } from '../../prisma/prisma.module.ts';
+import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
+import { NotificationsService } from '../notifications/notifications.service.ts';
+
+@Injectable()
+export class BillingNotifyService {
+  constructor(
+    @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  async notifyAdmins(input: {
+    tenantId: string;
+    category: 'subscription' | 'alert';
+    type: string;
+    title: string;
+    body: string;
+    linkUrl?: string;
+  }): Promise<void> {
+    const members = await this.prisma.membership.findMany({
+      where: { tenantId: input.tenantId, role: { in: ['owner', 'admin'] }, status: 'active' },
+      select: { userId: true },
+    });
+
+    await Promise.all(
+      members.map((m) =>
+        this.notifications.notify({
+          userId: m.userId,
+          tenantId: input.tenantId,
+          category: input.category,
+          type: input.type,
+          title: input.title,
+          body: input.body,
+          linkUrl: input.linkUrl ?? null,
+        }),
+      ),
+    );
+  }
+}

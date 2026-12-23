@@ -36,6 +36,12 @@ const TENANT_SCOPE = new Set([
   'Resource',
   'File',
   'Notification',
+  'Subscription',
+  'SubscriptionEvent',
+  'Invoice',
+  'ReconcileDiff',
+  // GatewayTransaction / PaymentIdempotency 刻意不加：渠道域基建表，
+  // 用户接口永不暴露，读写显式带 tenantId
 ]);
 
 /**

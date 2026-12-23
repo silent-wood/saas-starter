@@ -73,4 +73,10 @@ export default () => ({
     },
     retrievalTopK: Number(process.env.AI_RETRIEVAL_TOP_K),
   },
+  // 计费域（18 方案）：Mock 网关失败率 + dev 端点注册开关（D-5/D-6）
+  billing: {
+    mockFailRate: Number(process.env.MOCK_GATEWAY_FAIL_RATE ?? 0),
+    devEndpoints:
+      process.env.NODE_ENV !== 'production' || process.env.ENABLE_DEV_ENDPOINTS === 'true',
+  },
 });

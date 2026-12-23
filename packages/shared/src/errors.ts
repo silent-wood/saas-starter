@@ -57,6 +57,8 @@ export const ERROR_CODES = {
   // 分片上传（10 号方案，二期后端使用）：会话不存在 / complete 时分片未收齐
   MULTIPART_NOT_FOUND: 'MULTIPART_NOT_FOUND',
   MULTIPART_INCOMPLETE: 'MULTIPART_INCOMPLETE',
+  /** 无可退账单 / 已退款再退 */
+  REFUND_NOT_ALLOWED: 'REFUND_NOT_ALLOWED',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
