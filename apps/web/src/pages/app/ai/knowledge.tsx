@@ -23,6 +23,7 @@ import { App, Button, Input, Popconfirm, Tag, Tooltip, Upload } from 'antd';
 import dayjs from 'dayjs';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import DocumentPreviewModal from './preview';
+import { connectEvents } from '@/shared/api/events';
 
 /** 类型码 → 中文标签与图标（枚举值取 shared FILE_TYPES，展示文案属前端职责） */
 const TYPE_LABELS: Record<AiFileType, string> = { pdf: 'PDF', md: 'Markdown', txt: '文本' };
@@ -93,6 +94,12 @@ function KnowledgeTab() {
     },
     onError: (err) => message.error(errorText(err)),
   });
+
+  useEffect(() => {
+    return connectEvents({
+      'ai.document.ready': () => actionRef.current?.reload(),
+    });
+  }, []);
 
   const confirmDelete = async (record: AiDocument) => {
     try {

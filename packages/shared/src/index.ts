@@ -21,6 +21,8 @@ export * from './permissions.js';
 export * from './roles.js';
 export * from './resource-categories.js';
 export * from './notifications-types.js';
+export * from './sse-events.js';
+export * from './sse-frame.js';
 export * from './contracts/auth.js';
 export * from './contracts/envelope.js';
 export * from './contracts/member.js';

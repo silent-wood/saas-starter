@@ -24,6 +24,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { AiModule } from './modules/ai/ai.module.ts';
 import { BillingModule } from './modules/billing/billing.module.ts';
 import { DevModule } from './modules/dev/dev.module.ts';
+import { EventsModule } from './modules/events/events.module.ts';
 
 @Module({
   imports: [
@@ -61,6 +62,7 @@ import { DevModule } from './modules/dev/dev.module.ts';
     QueueModule,
     FilesModule,
     SettingsModule,
+    EventsModule,
     NotificationsModule,
     AiModule,
     BillingModule,

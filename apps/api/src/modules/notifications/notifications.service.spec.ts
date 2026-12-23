@@ -6,6 +6,7 @@ import { NotificationsService } from './notifications.service.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import type { QueueService } from '../../common/queue/queue.service.ts';
 import type { MailService } from '../../common/mail/mail.service.ts';
+import type { SseHubService } from '../events/sse-hub.service.ts';
 
 /**
  * notifications.service 行为单测（12 方案 §7-1）。
@@ -17,7 +18,9 @@ import type { MailService } from '../../common/mail/mail.service.ts';
 function buildPrisma() {
   return {
     notification: {
-      create: vi.fn().mockResolvedValue({ id: 'n_1' }),
+      // create 返回行形状须与真实 DB 行一致：notify 的 SSE 推送读 createdAt 转 ISO，
+      // 缺了会在 publish 路径 TypeError（2026-12-23 踩坑）
+      create: vi.fn().mockResolvedValue({ id: 'n_1', createdAt: new Date('2026-12-23T00:00:00Z') }),
       findMany: vi.fn().mockResolvedValue([]),
       count: vi.fn().mockResolvedValue(0),
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -37,6 +40,10 @@ function buildQueue() {
 
 function buildMail() {
   return { sendNotificationEmail: vi.fn().mockResolvedValue(undefined) };
+}
+
+function buildHub() {
+  return { publishToUser: vi.fn(), publishToTenant: vi.fn() };
 }
 
 const NOTIFY_INPUT = {
@@ -64,6 +71,7 @@ describe('notify（编排：站内必发 + 邮件读偏好）', () => {
       prisma as unknown as ExtendedPrismaClient,
       queue as unknown as QueueService,
       mail as unknown as MailService,
+      buildHub() as unknown as SseHubService,
     );
   });
 
@@ -154,6 +162,7 @@ describe('读方法（tenantId 取 AsyncLocalStorage）', () => {
       prisma as unknown as ExtendedPrismaClient,
       buildQueue() as unknown as QueueService,
       buildMail() as unknown as MailService,
+      buildHub() as unknown as SseHubService,
     );
   });
 

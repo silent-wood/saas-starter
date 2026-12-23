@@ -1,30 +1,13 @@
 /**
- * SSE 帧解析（14 D-03：POST /ai/ask 的 fetch 流消费）。
+ * SSE 帧解析消费循环（14 D-03：POST /ai/ask 的 fetch 流消费）。
  *
- * 网络层不保证一帧一个 chunk：半帧（一帧被两个 chunk 劈开）由内部 buffer 兜住，
- * 这是 web 单测的重点场景。后端线格式见 ai.controller.ts 的 serializeSse：
- * `event: <name>\ndata: <json>\n\n`
+ * 帧的拆行解析（parseSseFrame）与类型（SseFrame）在 @saas/shared 统一——
+ * 与 api 组帧端、events.ts 长连接端、e2e 断言端共用同一份线格式契约；
+ * 本文件只保留「一次性流」的消费策略：done 即 resolve，不重连。
+ *
+ * 网络层不保证一帧一个 chunk：半帧（一帧被两个 chunk 劈开）由内部 buffer 兜住。
  */
-export interface SseFrame {
-  event: string;
-  data: string;
-}
-
-/** 逐行解析一帧的 event/data；无 data 行的帧（注释/心跳）返回 null */
-function parseFrame(raw: string): SseFrame | null {
-  let event = 'message';
-  const dataLines: string[] = [];
-  for (const line of raw.split('\n')) {
-    if (line.startsWith('event:')) {
-      event = line.slice(6).trim();
-    } else if (line.startsWith('data:')) {
-      dataLines.push(line.slice(5).trim());
-    }
-    // 其余行（帧内空行不会出现——帧已被 \n\n 切开）直接忽略
-  }
-  if (dataLines.length === 0) return null;
-  return { event, data: dataLines.join('\n') };
-}
+import { parseSseFrame, type SseFrame } from '@saas/shared';
 
 /**
  * 把响应体流解析为 SSE 帧并逐帧回调；流结束（done）后 resolve。
@@ -51,8 +34,8 @@ export async function consumeSse(
     let idx: number;
     // 一次 chunk 可能带多帧：循环切到没有完整帧为止，剩余半帧留给下一次
     while ((idx = buffer.indexOf('\n\n')) >= 0) {
-      // idx 之前是完整帧原文（event + data 行），交给 parseFrame 拆行
-      const frame = parseFrame(buffer.slice(0, idx));
+      // idx 之前是完整帧原文（event + data 行），交给 parseSseFrame 拆行
+      const frame = parseSseFrame(buffer.slice(0, idx));
       // 从分隔符之后继续：idx+2 跳过 '\n\n' 本身，写 slice(0,2) 会死循环
       buffer = buffer.slice(idx + 2);
       if (frame) onFrame(frame);

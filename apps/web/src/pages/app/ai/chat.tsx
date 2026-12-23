@@ -178,7 +178,7 @@ function ChatTab() {
     return () => {
       alive = false;
     };
-  }, [conversationId]);
+  }, [conversationId, message]);
 
   const patchAssistant = (id: string, fn: (m: AiMessage) => AiMessage) =>
     setMessages((prev) => prev.map((m) => (m.id === id ? fn(m) : m)));

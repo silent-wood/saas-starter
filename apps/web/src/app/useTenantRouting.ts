@@ -84,5 +84,5 @@ export function useTenantRouting() {
       // 还有别的团队可去：直接落到最近使用的那个，并说明切换原因
       if (removed) message.info(`你已不在原团队中，已切换到「${items[0].name}」`);
     }
-  }, [data, isError, current, navigate, message]);
+  }, [data, isError, current, navigate, message, queryClient]);
 }

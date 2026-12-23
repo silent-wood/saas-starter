@@ -23,6 +23,8 @@ import {
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { STORAGE, StorageAdapter } from '../../common/storage/storage.service.ts';
 import { toMeta } from '../files/files.service.ts';
+import { SseHubService } from '../events/sse-hub.service.ts';
+import { tenantContext } from '../../prisma/tenant.extension.ts';
 
 /**
  * 资源域数据访问。
@@ -106,7 +108,25 @@ export class ResourcesService {
   constructor(
     @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
     @Inject(STORAGE) private readonly storage: StorageAdapter,
+    private readonly hub: SseHubService,
   ) {}
+
+  /**
+   * SSE 广播（19 AC-03）：载荷最小化——只有「谁变了」，不带内容。
+   * tenantId 从 ALS 取：写方法的调用链都在请求上下文里，取不到即无上下文
+   * （定时清理等场景），静默跳过不推送
+   */
+  private publishChanged(
+    action: 'create' | 'update' | 'delete' | 'restore' | 'purge',
+    resourceId: string,
+  ): void {
+    const tenantId = tenantContext.getStore()?.tenantId;
+    if (!tenantId) return;
+    this.hub.publishToTenant(tenantId, {
+      type: 'resources.changed',
+      payload: { entity: 'resource', action, resourceId },
+    });
+  }
 
   /** 资源列表：只含未删除的行，按创建时间倒序 */
   async list(query: ResourceQuery): Promise<ResourceListResult> {
@@ -169,6 +189,7 @@ export class ResourcesService {
       data: data as Prisma.ResourceUncheckedCreateInput,
       include: CREATOR_INCLUDE,
     });
+    this.publishChanged('create', row.id);
     return toItem(row);
   }
 
@@ -196,6 +217,7 @@ export class ResourcesService {
       data,
       include: CREATOR_INCLUDE,
     });
+    this.publishChanged('update', row.id);
     // 注意 update 的 where 只有 id：安全性由上面的 findFirst 保证（已按租户过滤）。
     // 不要以为这里漏了 tenantId——扩展同样会给 update 的 where 合并租户条件。
     return toItem(row);
@@ -223,7 +245,7 @@ export class ResourcesService {
         data: { deletedAt: new Date() },
       }),
     ]);
-
+    this.publishChanged('delete', id);
     return { id };
   }
 
@@ -274,6 +296,7 @@ export class ResourcesService {
         data: { deletedAt: new Date() },
       }),
     ]);
+    this.publishChanged('restore', id);
     return toItem(restored[0]);
   }
 
@@ -305,7 +328,7 @@ export class ResourcesService {
       this.prisma.file.deleteMany({ where: { resourceId: id } }),
       this.prisma.resource.delete({ where: { id } }),
     ]);
-
+    this.publishChanged('purge', id);
     return { id };
   }
 

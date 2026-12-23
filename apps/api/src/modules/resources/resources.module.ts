@@ -3,6 +3,7 @@ import { ResourcesController } from './resources.controller.ts';
 import { TrashController } from './trash.controller.ts';
 import { ResourcesService } from './resources.service.ts';
 import { StorageModule } from '../../common/storage/storage.module.ts';
+import { EventsModule } from '../events/events.module.ts';
 
 /**
  * 资源域。两个控制器挂同一个 service：
@@ -19,7 +20,7 @@ import { StorageModule } from '../../common/storage/storage.module.ts';
  * 物理删除时联动附件对象，需要 STORAGE 令牌注入。
  */
 @Module({
-  imports: [StorageModule],
+  imports: [StorageModule, EventsModule],
   controllers: [ResourcesController, TrashController],
   providers: [ResourcesService],
 })

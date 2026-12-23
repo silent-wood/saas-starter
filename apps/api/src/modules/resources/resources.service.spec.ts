@@ -4,6 +4,10 @@ import type { Mock } from 'vitest';
 import { PRISMA } from '../../prisma/prisma.module.ts';
 import { STORAGE, type StorageAdapter } from '../../common/storage/storage.service.ts';
 import { ResourcesService } from './resources.service.ts';
+import { SseHubService } from '../events/sse-hub.service.ts';
+
+/** SseHubService 测试桩：publish 系列方法在断言 publishChanged 的用例里按需检查 */
+const hubStub = { publishToUser: vi.fn(), publishToTenant: vi.fn() };
 
 /** StorageAdapter 测试桩：本 spec 只测资源 CRUD，桩上的方法不会被触达（附件联动在 files 侧测） */
 const storageStub = {
@@ -65,6 +69,7 @@ describe('ResourcesService', () => {
         ResourcesService,
         { provide: PRISMA, useValue: { resource, file, $transaction } },
         { provide: STORAGE, useValue: storageStub },
+        { provide: SseHubService, useValue: hubStub },
       ],
     }).compile();
 
