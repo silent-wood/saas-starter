@@ -11,7 +11,7 @@ import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import { PAYMENT_GATEWAY, type PaymentGateway } from './mock.gateway.ts';
 import { SubscriptionService, type SubscriptionWithPlan } from './subscription.service.ts';
 import { BillingNotifyService } from './billing-notify.service.ts';
-import { requireTenantId } from './billing-context.ts';
+import { requireTenantId } from '../../prisma/tenant.extension.ts';
 import { Prisma } from '../../generated/prisma/client.ts';
 import { EntitlementsService } from './entitlements.service.ts';
 

@@ -24,7 +24,7 @@ import { listParts, removeSession, writePart } from './chunk-store.ts';
 import { sequentialPartStream } from './sequential-part-stream.ts';
 import { Readable } from 'node:stream';
 import { EntitlementsService } from '../billing/entitlements.service.ts';
-import { requireTenantId } from '../billing/billing-context.ts';
+import { requireTenantId } from '../../prisma/tenant.extension.ts';
 
 /** presign / 预签名读写 URL 有效期（方案 AC-03/06：10 分钟） */
 export const PRESIGN_TTL_SECONDS = 600;

@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { ForbiddenException } from '@nestjs/common';
+import { ERROR_CODES } from '@saas/shared';
 import { Prisma } from '../generated/prisma/client.ts';
 
 /**
@@ -13,6 +15,30 @@ import { Prisma } from '../generated/prisma/client.ts';
  *   AsyncLocalStorage 保证每个请求各自看到自己的值。
  */
 export const tenantContext = new AsyncLocalStorage<{ tenantId: string }>();
+
+/**
+ * 请求级租户上下文的 fail-closed 读取（全仓唯一实现）。
+ *
+ * 认证 + 租户守卫是全局的，业务控制器路径必然有 store；取不到 tenantId 说明调用链上
+ * 缺 TenantGuard（或接口误标了 @SkipTenant），继续跑就会写出跨租户数据的查询 ——
+ * 直接 403 fail-closed，绝不静默。此前 members / notifications / settings / billing
+ * 各有一份私有实现（错误码 FORBIDDEN 与 TENANT_MISMATCH 两派并存），已统一收敛到此；
+ * 错误码统一 TENANT_MISMATCH，前端按 code 分支只处理一种。
+ *
+ * 注意与可选读取（`tenantContext.getStore()?.tenantId` 静默兜底）是两种语义：
+ * audit 拦截器、resources.publishChanged、events.controller 等缺上下文属合法场景，
+ * 不得改用本函数。
+ */
+export function requireTenantId(): string {
+  const tenantId = tenantContext.getStore()?.tenantId;
+  if (!tenantId) {
+    throw new ForbiddenException({
+      code: ERROR_CODES.TENANT_MISMATCH,
+      message: '无权访问该租户，请重新选择',
+    });
+  }
+  return tenantId;
+}
 
 /**
  * 哪些模型需要强制注入 tenantId 过滤（即"租户内的业务数据"）。

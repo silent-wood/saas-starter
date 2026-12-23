@@ -26,7 +26,7 @@ import {
 } from '@saas/shared';
 import { PRISMA } from '../../prisma/prisma.module.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
-import { tenantContext } from '../../prisma/tenant.extension.ts';
+import { requireTenantId } from '../../prisma/tenant.extension.ts';
 import { MailService } from '../../common/mail/mail.service.ts';
 import { TokenService } from '../auth/token.service.ts';
 import { NotificationsService } from '../notifications/notifications.service.ts';
@@ -101,7 +101,7 @@ export class MembersService {
    * `removed` 显式排除 —— 那行只为留痕，出现在列表里就是幽灵成员。
    */
   async list(actor: Actor): Promise<MemberListResult> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
 
     const [members, invites] = await Promise.all([
       this.prisma.membership.findMany({
@@ -135,7 +135,7 @@ export class MembersService {
    * token 并顺延有效期。新建会让撤销/重发变得二义 —— 撤销了一条，另一条还能用。
    */
   async invite(input: CreateInviteInput, actor: Actor): Promise<CreateInviteResult> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     const email = input.email.trim().toLowerCase();
 
     const inviter = await this.prisma.user.findUnique({
@@ -195,7 +195,7 @@ export class MembersService {
 
   /** 重发：轮换 token + 重置 7 天，旧链接立即失效（AC-04） */
   async resendInvite(inviteId: string, actor: Actor): Promise<CreateInviteResult> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     const invite = await this.prisma.invite.findFirst({
       where: { id: inviteId, tenantId },
     });
@@ -230,7 +230,7 @@ export class MembersService {
 
   /** 撤销：pending → revoked，token 立即失效（AC-05） */
   async revokeInvite(inviteId: string, actor: Actor): Promise<{ id: string }> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     const invite = await this.prisma.invite.findFirst({ where: { id: inviteId, tenantId } });
     if (!invite) throw this.inviteGone();
     if (invite.status !== 'pending') throw this.conflict('该邀请已处理，不能撤销');
@@ -493,7 +493,7 @@ export class MembersService {
     membershipId: string,
     actor: Actor,
   ): Promise<{ tenantId: string; ownerId: string }> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     const target = await this.findMemberOrThrow(membershipId);
 
     if (target.userId === actor.userId) throw this.conflict('不能把所有权转让给自己');
@@ -567,22 +567,6 @@ export class MembersService {
 
   // ───────────── 内部工具 ─────────────
 
-  /**
-   * 租户 id 只能从 AsyncLocalStorage 取。
-   * 取不到说明调用链上缺 `TenantGuard`（或接口误标了 @SkipTenant），
-   * 此时代码若继续跑就会拿不到 tenantId 而写出跨租户数据的查询 —— 直接 fail-closed。
-   */
-  private requireTenantId(): string {
-    const tenantId = tenantContext.getStore()?.tenantId;
-    if (!tenantId) {
-      throw new ForbiddenException({
-        code: ERROR_CODES.TENANT_MISMATCH,
-        message: '无权访问该租户，请重新选择',
-      });
-    }
-    return tenantId;
-  }
-
   /** 生成/轮换令牌并落库。返回行 + 明文 token（明文只用于拼 joinUrl 与发信） */
   private async upsertPendingInvite(params: {
     tenantId: string;
@@ -620,7 +604,7 @@ export class MembersService {
   }
 
   private findMemberOrThrow(membershipId: string): Promise<MemberRow> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     return this.prisma.membership
       .findFirst({ where: { id: membershipId, tenantId }, select: MEMBER_SELECT })
       .then((row) => {
@@ -653,7 +637,7 @@ export class MembersService {
     },
     targetLinkUrl: string | null = '/app/members',
   ): Promise<void> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
       select: { ownerId: true, name: true },

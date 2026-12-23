@@ -6,7 +6,7 @@ import { BillingNotifyService } from './billing-notify.service.ts';
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { ERROR_CODES, SubStatus } from '@saas/shared';
 import { assertTransition } from './subscription.state-machine.ts';
-import { requireTenantId } from './billing-context.ts';
+import { requireTenantId } from '../../prisma/tenant.extension.ts';
 
 const TRIAL_DAYS = 14;
 const GRACE_DAYS = 3;

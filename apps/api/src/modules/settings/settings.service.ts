@@ -1,13 +1,12 @@
-import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { PRISMA } from '../../prisma/prisma.module.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import {
-  ERROR_CODES,
   type NotificationPreference,
   type TenantProfile,
   type UpdateTenantInput,
 } from '@saas/shared';
-import { tenantContext } from '../../prisma/tenant.extension.ts';
+import { requireTenantId } from '../../prisma/tenant.extension.ts';
 
 /** 默认设置：GET 无行时的返回值，不落行 */
 const DEFAULTS: NotificationPreference = {
@@ -72,7 +71,7 @@ export class SettingsService {
    * 与 notifications.service 同一 fail-closed 纪律
    */
   async getTenantProfile(): Promise<TenantProfile> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
       select: { name: true, logoUrl: true, brandColor: true },
@@ -90,19 +89,8 @@ export class SettingsService {
 
   /** 租户资料更新：zod partial 已过滤未提交字段，update 只动提交的列 */
   async updateTenantProfile(patch: UpdateTenantInput): Promise<TenantProfile> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     await this.prisma.tenant.update({ where: { id: tenantId }, data: patch });
     return this.getTenantProfile();
-  }
-
-  private requireTenantId(): string {
-    const tenantId = tenantContext.getStore()?.tenantId;
-    if (!tenantId) {
-      throw new ForbiddenException({
-        code: ERROR_CODES.TENANT_MISMATCH,
-        message: '无权访问该租户，请重新选择',
-      });
-    }
-    return tenantId;
   }
 }

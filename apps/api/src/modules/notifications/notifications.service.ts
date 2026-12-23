@@ -1,11 +1,11 @@
-import { ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PRISMA } from '../../prisma/prisma.module.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import { QueueService } from '../../common/queue/queue.service.ts';
 import { MailService } from '../../common/mail/mail.service.ts';
-import { ERROR_CODES, type NotificationListQuery, type NotificationListResult } from '@saas/shared';
+import { type NotificationListQuery, type NotificationListResult } from '@saas/shared';
 import type { Prisma } from '../../generated/prisma/client.ts';
-import { tenantContext } from '../../prisma/tenant.extension.ts';
+import { requireTenantId } from '../../prisma/tenant.extension.ts';
 import { SseHubService } from '../events/sse-hub.service.ts';
 
 @Injectable()
@@ -105,7 +105,7 @@ export class NotificationsService {
 
   /** 未读数（顶栏轮询口径，30s一次） */
   async unreadCount(userId: string): Promise<{ count: number }> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     const count = await this.prisma.notification.count({
       where: {
         userId,
@@ -118,7 +118,7 @@ export class NotificationsService {
 
   /** 通知列表（筛选：读状态 / 类别 / 时间范围） */
   async list(userId: string, q: NotificationListQuery): Promise<NotificationListResult> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     // 显式标注 Prisma 输入类型：条件式展开的对象字面量会被 TS 推成宽类型，findMany 会拒收
     const where: Prisma.NotificationWhereInput = {
       userId,
@@ -176,21 +176,10 @@ export class NotificationsService {
 
   /** 全部已读 */
   async markAllRead(userId: string): Promise<void> {
-    const tenantId = this.requireTenantId();
+    const tenantId = requireTenantId();
     await this.prisma.notification.updateMany({
       where: { userId, tenantId, readAt: null },
       data: { readAt: new Date() },
     });
-  }
-
-  private requireTenantId(): string {
-    const tenantId = tenantContext.getStore()?.tenantId;
-    if (!tenantId) {
-      throw new ForbiddenException({
-        code: ERROR_CODES.TENANT_MISMATCH,
-        message: '无权访问该租户，请重新选择',
-      });
-    }
-    return tenantId;
   }
 }
