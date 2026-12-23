@@ -11,8 +11,8 @@ import {
   type AiUsage,
   type AiDocument,
   type AiDocumentBindInput,
-  type AiStreamEvent,
   AUDIT_ACTIONS,
+  serializeSseFrame,
 } from '@saas/shared';
 import type { Response } from 'express';
 import { AiService } from './ai.service.ts';
@@ -21,11 +21,6 @@ import { type AuthenticatedRequest } from '../../common/types/authenticated-requ
 import { Audit } from '../../common/decorators/audit.decorator.ts';
 import { Throttle } from '@nestjs/throttler';
 import { tenantContext } from '../../prisma/tenant.extension.ts';
-
-/** SSE 线格式：event + data 两行一帧，空行结束。JSON.stringify 塞进 data 行 */
-function serializeSse(event: AiStreamEvent): string {
-  return `event: ${event.event}\ndata: ${JSON.stringify(event)}\n\n`;
-}
 
 @Controller('ai')
 export class AiController {
@@ -127,7 +122,8 @@ export class AiController {
       // ask 内部全程只通过 emit 回调输出：每个事件点立即序列化成一帧写回，
       // 不缓存、不合并——SSE 的价值就在帧的实时性
       await this.ai.ask(body, req.user.sub, tenantId, (event) => {
-        res.write(serializeSse(event));
+        // 线格式在 shared 的 serializeSseFrame（与 sse-hub 广播、web 解析端同一契约）
+        res.write(serializeSseFrame(event.event, event));
       });
     } finally {
       // 业务成功或抛错都要关流：不关的话前端 fetch 会一直挂到超时

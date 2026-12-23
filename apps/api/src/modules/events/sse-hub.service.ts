@@ -1,15 +1,10 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { SseEventType } from '@saas/shared';
+import { SseEventType, serializeSseFrame } from '@saas/shared';
 import type { Response } from 'express';
 
 interface SseEvent {
   type: SseEventType;
   payload: unknown;
-}
-
-/** SSE 线格式（与 ai.controller 的 serializeSse 同款）：event + data 两行一帧，空行结束 */
-function serializeSse(event: SseEvent): string {
-  return `event: ${event.type}\ndata: ${JSON.stringify(event.payload)}\n\n`;
 }
 /**
  * SSE 连接注册表（19 方案 §4.2）。
@@ -52,7 +47,7 @@ export class SseHubService implements OnModuleDestroy {
   publishToUser(tenantId: string, userId: string, event: SseEvent): void {
     const connections = this.tenants.get(tenantId)?.get(userId);
     if (!connections) return;
-    const frame = serializeSse(event);
+    const frame = serializeSseFrame(event.type, event.payload);
     for (const res of [...connections]) this.writeOrDrop(tenantId, userId, res, frame);
   }
 
@@ -60,7 +55,7 @@ export class SseHubService implements OnModuleDestroy {
   publishToTenant(tenantId: string, event: SseEvent): void {
     const users = this.tenants.get(tenantId);
     if (!users) return;
-    const frame = serializeSse(event);
+    const frame = serializeSseFrame(event.type, event.payload);
     for (const [userId, connections] of [...users]) {
       for (const res of [...connections]) this.writeOrDrop(tenantId, userId, res, frame);
     }

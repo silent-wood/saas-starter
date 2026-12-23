@@ -77,7 +77,7 @@ export function NotificationBell() {
         queryClient.invalidateQueries({ queryKey: ['notifications'] });
       },
     });
-  }, []);
+  }, [queryClient]);
 
   const openItem = (item: NotificationItem) => {
     if (!item.readAt) markRead.mutate(item.id);

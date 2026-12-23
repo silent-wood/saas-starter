@@ -1,4 +1,4 @@
-import type { SseEventType } from '@saas/shared';
+import { parseSseFrame, type SseEventType } from '@saas/shared';
 import { useAuthStore } from '@/stores/auth';
 import { useTenantStore } from '@/stores/tenant';
 import { refreshAccessToken } from './client';
@@ -9,8 +9,8 @@ import { queryClient } from './queryClient';
  *
  * 为什么是 fetch 而不是 EventSource：本项目 JWT 走 Authorization header
  * （ai.controller.ts 注释同款结论），原生 EventSource 带不了自定义头，不可用。
- * fetch 可带 Authorization + X-Tenant-Id；帧解析复用 sse.ts consumeSse 的半帧
- * 缓冲思路——但**不复用原函数**：它 done 即 resolve，长连接要的是「持续消费
+ * fetch 可带 Authorization + X-Tenant-Id；帧解析用 shared 的 parseSseFrame
+ * （与 sse.ts consumeSse 同一份拆行契约），buffer 半帧缓冲思路同源——但**不复用原函数**：它 done 即 resolve，长连接要的是「持续消费
  * 不随 done 结束」，这里泛化成内置重连的完整循环。
  *
  * 可靠性三件套（AC-06/07）：
@@ -31,18 +31,6 @@ const BACKOFF_MAX_MS = 30_000;
 const DEGRADED_THRESHOLD = 3;
 /** 降级轮询周期，与 NotificationBell 既有 refetchInterval 同节奏 */
 const DEGRADED_POLL_MS = 30_000;
-
-/** 逐行解析一帧；与 sse.ts parseFrame 同语义（无 data 行的帧返回 null） */
-function parseFrame(raw: string): { event: string; data: string } | null {
-  let event = 'message';
-  const dataLines: string[] = [];
-  for (const line of raw.split('\n')) {
-    if (line.startsWith('event:')) event = line.slice(6).trim();
-    else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-  }
-  if (dataLines.length === 0) return null;
-  return { event, data: dataLines.join('\n') };
-}
 
 /**
  * 建立 SSE 长连接并分发事件。返回 cleanup 函数：组件卸载 / 租户切换时调用，
@@ -105,7 +93,7 @@ export function connectEvents(
       buffer += decoder.decode(value, { stream: true });
       let idx: number;
       while ((idx = buffer.indexOf('\n\n')) >= 0) {
-        const frame = parseFrame(buffer.slice(0, idx));
+        const frame = parseSseFrame(buffer.slice(0, idx));
         buffer = buffer.slice(idx + 2);
         if (frame) dispatch(frame);
       }

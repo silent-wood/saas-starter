@@ -18,13 +18,9 @@ import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/setup-app.js';
 import { extendedClient as prisma } from './../src/prisma/prisma.service.js';
 import { SseHubService } from './../src/modules/events/sse-hub.service.js';
+import { parseSseFrame, type SseFrame } from '@saas/shared';
 
 const TAG = 'e2e-events';
-
-interface SseFrame {
-  event: string;
-  data: string;
-}
 
 interface OpenStream {
   /** 已解析的帧缓冲（轮询断言用，不做事件驱动等待——简单可靠） */
@@ -37,22 +33,16 @@ interface OpenStream {
   abort: () => void;
 }
 
-/** 帧缓冲解析器（与 web sse.ts 同思路）：chunk 边界不保证对齐帧边界 */
+/** 帧缓冲解析器：chunk 边界不保证对齐帧边界；拆行用 shared 的 parseSseFrame */
 function makeFrameSink(onFrame: (frame: SseFrame) => void): (chunk: string) => void {
   let buffer = '';
   return (chunk) => {
     buffer += chunk;
     let idx: number;
     while ((idx = buffer.indexOf('\n\n')) >= 0) {
-      const raw = buffer.slice(0, idx);
+      const frame = parseSseFrame(buffer.slice(0, idx));
       buffer = buffer.slice(idx + 2);
-      let event = 'message';
-      const dataLines: string[] = [];
-      for (const line of raw.split('\n')) {
-        if (line.startsWith('event:')) event = line.slice(6).trim();
-        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length > 0) onFrame({ event, data: dataLines.join('\n') });
+      if (frame) onFrame(frame);
     }
   };
 }
