@@ -6,6 +6,7 @@ import { MailService } from '../../common/mail/mail.service.ts';
 import { ERROR_CODES, type NotificationListQuery, type NotificationListResult } from '@saas/shared';
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { tenantContext } from '../../prisma/tenant.extension.ts';
+import { SseHubService } from '../events/sse-hub.service.ts';
 
 @Injectable()
 export class NotificationsService {
@@ -15,6 +16,7 @@ export class NotificationsService {
     @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
     private readonly queue: QueueService,
     private readonly mail: MailService,
+    private readonly hub: SseHubService,
   ) {}
 
   /**
@@ -40,6 +42,21 @@ export class NotificationsService {
         title: input.title,
         body: input.body,
         linkUrl: input.linkUrl ?? null,
+      },
+    });
+
+    // SSE 推送（19 AC-02）：落库成功后定向推给接收者。载荷与列表出参同形
+    // （少 readAt——推送时刻必然未读），createdAt 转 ISO 与 HTTP 出参口径一致
+    this.hub.publishToUser(input.tenantId, input.userId, {
+      type: 'notification',
+      payload: {
+        id: row.id,
+        type: row.type,
+        category: row.category,
+        title: row.title,
+        body: row.body,
+        linkUrl: row.linkUrl,
+        createdAt: row.createdAt.toISOString(),
       },
     });
 

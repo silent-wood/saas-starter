@@ -23,11 +23,14 @@ describe('TenantGuard', () => {
 
   beforeEach(() => {
     membershipFindFirst = vi.fn();
+    // presence（19 AC-08）：canActivate 末尾 touchLastActive 会调 updateMany 写活跃时间，
+    // 不 mock 会同步 TypeError；fire-and-forget 返回值无需断言
+    const membershipUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
     getAllAndOverride = vi.fn().mockReturnValue(undefined);
     guard = new TenantGuard(
       { getAllAndOverride } as unknown as Reflector,
       {
-        membership: { findFirst: membershipFindFirst },
+        membership: { findFirst: membershipFindFirst, updateMany: membershipUpdateMany },
       } as unknown as ExtendedPrismaClient,
     );
   });

@@ -5,13 +5,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge, Button, Popover, Spin, Typography } from 'antd';
 import { BellOutlined } from '@ant-design/icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import dayjs from 'dayjs';
 import type { NotificationItem } from '@saas/shared';
 import { notificationsApi } from '@/shared/api/notifications';
 import { COLOR } from '@/theme/tokens';
 import { NOTIFICATION_CATEGORY_LABEL } from '@/constants/notifications';
+import { connectEvents } from '@/shared/api/events';
 
 function NotificationRow({ item, onClick }: { item: NotificationItem; onClick: () => void }) {
   const unread = item.readAt === null;
@@ -66,6 +67,17 @@ export function NotificationBell() {
       void queryClient.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
+
+  useEffect(() => {
+    // SSE 订阅（19 AC-02）：事件回调只做 invalidateQueries，不手写 setState；
+    // 组件卸载即断开（connectEvents 返回 cleanup）。既有 30s 轮询保留作兜底
+    return connectEvents({
+      notification: () => {
+        queryClient.invalidateQueries({ queryKey: ['notification-unread'] });
+        queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      },
+    });
+  }, []);
 
   const openItem = (item: NotificationItem) => {
     if (!item.readAt) markRead.mutate(item.id);

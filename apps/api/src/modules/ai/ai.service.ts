@@ -22,6 +22,7 @@ import {
 import { Prisma } from '../../generated/prisma/client.ts';
 import { ingestDocument } from './ingest.ts';
 import { QuotaService } from './quota.service.ts';
+import { SseHubService } from '../events/sse-hub.service.ts';
 
 @Injectable()
 export class AiService {
@@ -33,6 +34,7 @@ export class AiService {
     private readonly llm: AiLlmService,
     private readonly quota: QuotaService,
     private readonly queue: QueueService,
+    private readonly hub: SseHubService,
   ) {}
 
   /** 当前租户 id。所有需要显式租户字段的调用点统一走这里（守卫链已保证非空） */
@@ -81,6 +83,14 @@ export class AiService {
     }
 
     const fresh = await this.prisma.aiDocument.findUniqueOrThrow({ where: { id: doc.id } });
+    // 摄入终态推送（19 AC-04）：队列降级的同步路径在这里直接得知终态；
+    // Worker 路径由 ai-ingest.processor 同款补丁负责，两处口径一致
+    if (fresh.status === 'ready' || fresh.status === 'failed') {
+      this.hub.publishToTenant(fresh.tenantId, {
+        type: 'ai.document.ready',
+        payload: { documentId: fresh.id, status: fresh.status as 'ready' | 'failed' },
+      });
+    }
     return this.toDocument(fresh, file.originalName);
   }
 

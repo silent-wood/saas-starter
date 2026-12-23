@@ -12,6 +12,9 @@ import { ERROR_CODES } from '@saas/shared';
 import { Reflector } from '@nestjs/core';
 import { SKIP_TENANT_KEY } from '../decorators/skip-tenant.decorator.ts';
 
+/** last_active_at 节流窗口（19 AC-08）：5min 内的重复活跃不写库 */
+const LAST_ACTIVE_THROTTLE_MS = 5 * 60_000;
+
 /**
  * 租户守卫：校验请求方是否有权访问 X-Tenant-Id 指定的租户。
  *
@@ -29,10 +32,24 @@ import { SKIP_TENANT_KEY } from '../decorators/skip-tenant.decorator.ts';
  */
 @Injectable()
 export class TenantGuard implements CanActivate {
+  private readonly lastActiveSeen = new Map<string, number>();
   constructor(
     private readonly reflector: Reflector,
     @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
   ) {}
+
+  /** 节流 5min 的活跃时间更新。fire-and-forget：失败只吞错，绝不阻塞请求 */
+  private touchLastActive(userId: string, tenantId: string): void {
+    const key = `${userId}:${tenantId}`;
+    const now = Date.now();
+    const last = this.lastActiveSeen.get(key);
+    if (last !== undefined && now - last < LAST_ACTIVE_THROTTLE_MS) return;
+    this.lastActiveSeen.set(key, now);
+    void this.prisma.membership
+      .updateMany({ where: { userId, tenantId }, data: { lastActiveAt: new Date() } })
+      .catch(() => undefined);
+  }
+
   async canActivate(context: ExecutionContext): Promise<boolean> {
     // 反射放在最前面：跳过判断必须早于任何取 header / 查库的动作，
     // 否则 @SkipTenant 只是「少查一次库」，仍然会因为缺头被 403
@@ -69,6 +86,7 @@ export class TenantGuard implements CanActivate {
     }
     // 3) 把 role 挂到请求上，供 Controller 或后续 RolesGuard 使用
     req.userRole = membership.role;
+    this.touchLastActive(req.user.sub, tenantId);
     return true;
   }
 }

@@ -6,6 +6,10 @@ import { AiLlmService } from './ai-llm.service.ts';
 import { QuotaService } from './quota.service.ts';
 import { QueueService } from '../../common/queue/queue.service.ts';
 import { AiService } from './ai.service.ts';
+import { SseHubService } from '../events/sse-hub.service.ts';
+
+/** SseHubService 测试桩：bindDocument 的摄入终态推送路径不进本 spec 断言范围 */
+const hubStub = { publishToUser: vi.fn(), publishToTenant: vi.fn() };
 
 /**
  * listDocuments（16 方案 v1.2 §5.1）单测：keyword/fileType 关系过滤 /
@@ -48,6 +52,7 @@ describe('AiService.listDocuments', () => {
         { provide: AiLlmService, useValue: {} },
         { provide: QuotaService, useValue: {} },
         { provide: QueueService, useValue: {} },
+        { provide: SseHubService, useValue: hubStub },
       ],
     }).compile();
 
@@ -178,6 +183,7 @@ describe('AiService.removeConversation（14 §9 v1.1）', () => {
         { provide: AiLlmService, useValue: {} },
         { provide: QuotaService, useValue: {} },
         { provide: QueueService, useValue: {} },
+        { provide: SseHubService, useValue: hubStub },
       ],
     }).compile();
 
