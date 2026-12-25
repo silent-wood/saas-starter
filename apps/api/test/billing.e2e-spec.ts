@@ -331,4 +331,226 @@ describe('订阅与支付 (e2e)', () => {
     // 正常读自己租户不受影响
     await otherGet('/api/v1/billing/invoices').expect(200);
   });
+
+  /**
+   * 20 两段式支付（force-processing 演练）：下单段/确认段拆分的全链路。
+   * 每个场景独立租户——none→active 的迁移不可逆，避免用例间状态耦合；
+   * 行存在性依赖 GET /billing/subscription 的懒建（confirmPayment 的
+   * findUniqueOrThrow 需要 none 行，processing 下单段不建）。
+   */
+  describe('20 两段式支付（force-processing）', () => {
+    const fp: Record<string, { token: string; tenantId: string }> = {};
+
+    beforeAll(async () => {
+      for (const label of ['A', 'B', 'C', 'D', 'E', 'F']) {
+        const user = await prisma.user.create({
+          data: {
+            email: `${TAG}-fp${label}@e2e.local`,
+            nickname: TAG,
+            passwordHash: await bcrypt.hash('x', 4),
+            emailVerifiedAt: new Date(),
+          },
+        });
+        const tenant = await prisma.tenant.create({
+          data: { name: `${TAG}-两段式${label}`, ownerId: user.id },
+        });
+        await prisma.membership.create({
+          data: { tenantId: tenant.id, userId: user.id, role: 'owner', status: 'active' },
+        });
+        userIds.push(user.id);
+        tenantIds.push(tenant.id);
+        fp[label] = {
+          tenantId: tenant.id,
+          token: app.get(JwtService).sign({ sub: user.id, type: 'access' }),
+        };
+      }
+    });
+
+    afterAll(async () => {
+      // 兜底复位：任一用例中途挂掉也不能把 force-processing 泄漏给后续运行
+      await post('/api/v1/dev/gateway/force-processing').send({ on: false });
+    });
+
+    const fpGet = (label: string, url: string) =>
+      request(server())
+        .get(url)
+        .set('X-Tenant-Id', fp[label].tenantId)
+        .set('Authorization', `Bearer ${fp[label].token}`);
+    const fpPost = (label: string, url: string) =>
+      request(server())
+        .post(url)
+        .set('X-Tenant-Id', fp[label].tenantId)
+        .set('Authorization', `Bearer ${fp[label].token}`);
+    const fpOn = () => post('/api/v1/dev/gateway/force-processing').send({ on: true }).expect(201);
+    const fpOff = () =>
+      post('/api/v1/dev/gateway/force-processing').send({ on: false }).expect(201);
+    /** 下单段：GET 懒建行 → subscribe → 断言 processing，返回 txnNo */
+    const subscribeProcessing = async (label: string, key: string): Promise<string> => {
+      await fpGet(label, '/api/v1/billing/subscription').expect(200);
+      const res = await fpPost(label, '/api/v1/billing/subscribe')
+        .send({ planCode: 'pro', idempotencyKey: `${TAG}-fp-${key}` })
+        .expect(201);
+      expect(res.body.data.outcome).toBe('processing');
+      const txnNo = res.body.data.txnNo as string;
+      expect(txnNo).toBeTruthy();
+      return txnNo;
+    };
+
+    it('AC-03/04/12：下单 → 查单 processing → 回调确认 → active + invoice paid 回填 period', async () => {
+      await fpOn();
+      try {
+        const txnNo = await subscribeProcessing('A', 'main');
+        // 下单段不动订阅状态（20 方案核心差异）
+        expect(
+          (await fpGet('A', '/api/v1/billing/subscription').expect(200)).body.data.status,
+        ).toBe('none');
+        // 查单轮询（AC-12）
+        expect(
+          (await fpGet('A', `/api/v1/billing/orders/${txnNo}`).expect(200)).body.data.status,
+        ).toBe('processing');
+        // 回调确认段（dev 模拟「验签通过后的通知」）
+        // dev 端点虽 @SkipTenant，但 tenant.extension 按 ALS 上下文过滤/注入——
+        // 必须带目标租户请求头（与真实回调「无上下文直写」等价：扩展无上下文时原样放行）
+        const sim = await fpPost('A', '/api/v1/dev/billing/notify-simulate')
+          .send({ scenario: 'valid', txnNo })
+          .expect(201);
+        expect(sim.body.data.first).toBe('success');
+        expect(
+          (await fpGet('A', `/api/v1/billing/orders/${txnNo}`).expect(200)).body.data.status,
+        ).toBe('paid');
+        expect(
+          (await fpGet('A', '/api/v1/billing/subscription').expect(200)).body.data.status,
+        ).toBe('active');
+        // 确认段回填下单时占位的 period
+        const inv = await prisma.invoice.findFirstOrThrow({ where: { gatewayTxnNo: txnNo } });
+        expect(inv.status).toBe('paid');
+        expect(inv.periodStart).toBeTruthy();
+        expect(inv.periodEnd).toBeTruthy();
+      } finally {
+        await fpOff();
+      }
+    });
+
+    it('AC-05 两段式版：replay 幂等——二次通知不重复迁移、单发票', async () => {
+      await fpOn();
+      try {
+        const txnNo = await subscribeProcessing('B', 'replay');
+        const sim = await fpPost('B', '/api/v1/dev/billing/notify-simulate')
+          .send({ scenario: 'replay', txnNo })
+          .expect(201);
+        expect(sim.body.data.first).toBe('success'); // 首次：激活
+        expect(sim.body.data.second).toBe('success'); // 二次：txn 已 success，幂等应答
+        expect(
+          (await fpGet('B', '/api/v1/billing/subscription').expect(200)).body.data.status,
+        ).toBe('active');
+        expect(await prisma.invoice.findMany({ where: { gatewayTxnNo: txnNo } })).toHaveLength(1);
+      } finally {
+        await fpOff();
+      }
+    });
+
+    it('AC-06 两段式版：回调金额不符 → amount_mismatch 差异 + 告警，不激活', async () => {
+      await fpOn();
+      try {
+        const txnNo = await subscribeProcessing('C', 'amt');
+        const sim = await fpPost('C', '/api/v1/dev/billing/notify-simulate')
+          .send({ scenario: 'amount-mismatch', txnNo })
+          .expect(201);
+        expect(sim.body.data.first).toBe('success'); // 应答 success 防重发轰炸
+        // 资金事实与订阅都不动
+        expect(
+          (await fpGet('C', '/api/v1/billing/subscription').expect(200)).body.data.status,
+        ).toBe('none');
+        const inv = await prisma.invoice.findFirstOrThrow({ where: { gatewayTxnNo: txnNo } });
+        expect(inv.status).toBe('processing');
+        // 差异行落库 + 站内告警必达（绕偏好）
+        const diff = await prisma.reconcileDiff.findFirstOrThrow({
+          where: { gatewayTxnNo: txnNo, diffType: 'amount_mismatch' },
+        });
+        diffIds.push(diff.id);
+        const alert = await prisma.notification.findFirst({
+          where: {
+            tenantId: fp.C.tenantId,
+            type: 'billing.notify_amount_mismatch',
+            category: 'alert',
+          },
+        });
+        expect(alert).toBeTruthy();
+      } finally {
+        await fpOff();
+      }
+    });
+
+    it('AC-08：processing 超 24h → tick 关单（invoice void + txn failed），查单 void', async () => {
+      await fpOn();
+      try {
+        const txnNo = await subscribeProcessing('D', 'stale');
+        const at = new Date(Date.now() + 25 * 3_600_000);
+        const t = await fpPost('D', '/api/v1/dev/billing/tick')
+          .send({ at: at.toISOString() })
+          .expect(201);
+        expect(t.body.data.expired).toBe(0);
+        expect(
+          (await fpGet('D', `/api/v1/billing/orders/${txnNo}`).expect(200)).body.data.status,
+        ).toBe('void');
+        const inv = await prisma.invoice.findFirstOrThrow({ where: { gatewayTxnNo: txnNo } });
+        expect(inv.status).toBe('void');
+        const txn = await prisma.gatewayTransaction.findUniqueOrThrow({ where: { txnNo } });
+        expect(txn.status).toBe('failed');
+      } finally {
+        await fpOff();
+      }
+    });
+
+    it('AC-08 后到回调：关单后收到成功通知 → 告警 billing.paid_after_closed', async () => {
+      await fpOn();
+      try {
+        const txnNo = await subscribeProcessing('E', 'late');
+        const at = new Date(Date.now() + 25 * 3_600_000);
+        await fpPost('E', '/api/v1/dev/billing/tick').send({ at: at.toISOString() }).expect(201);
+        const sim = await fpPost('E', '/api/v1/dev/billing/notify-simulate')
+          .send({ scenario: 'after-close', txnNo })
+          .expect(201);
+        expect(sim.body.data.first).toBe('success');
+        const alert = await prisma.notification.findFirst({
+          where: { tenantId: fp.E.tenantId, type: 'billing.paid_after_closed', category: 'alert' },
+        });
+        expect(alert).toBeTruthy();
+      } finally {
+        await fpOff();
+      }
+    });
+
+    it('AC-09：past_due 宽限期内 tick retry → 催付通知 subscription.pay_pending', async () => {
+      await fpGet('F', '/api/v1/billing/subscription').expect(200);
+      // auto-confirm 成功一次 → active
+      const first = await fpPost('F', '/api/v1/billing/subscribe')
+        .send({ planCode: 'pro', idempotencyKey: `${TAG}-fp-first` })
+        .expect(201);
+      expect(first.body.data.outcome).toBe('paid');
+      // 注入下一笔失败 → active → past_due（AC-05 同款）
+      await post('/api/v1/dev/gateway/fail-next').expect(201);
+      await fpPost('F', '/api/v1/billing/subscribe')
+        .send({ planCode: 'pro', idempotencyKey: `${TAG}-fp-fail` })
+        .expect(201);
+      expect((await fpGet('F', '/api/v1/billing/subscription').expect(200)).body.data.status).toBe(
+        'past_due',
+      );
+      // 宽限期内 tick：retry 以 force-processing 下单（payUrl 模拟收银台）→ 催付
+      await fpOn();
+      try {
+        const t = await fpPost('F', '/api/v1/dev/billing/tick')
+          .send({ at: new Date(Date.now() + DAY).toISOString() })
+          .expect(201);
+        expect(t.body.data.notified).toBeGreaterThanOrEqual(1);
+        const n = await prisma.notification.findFirstOrThrow({
+          where: { tenantId: fp.F.tenantId, type: 'subscription.pay_pending' },
+        });
+        expect(n.category).toBe('subscription');
+        expect(n.linkUrl).toContain('mock-gateway.local');
+      } finally {
+        await fpOff();
+      }
+    });
+  });
 });

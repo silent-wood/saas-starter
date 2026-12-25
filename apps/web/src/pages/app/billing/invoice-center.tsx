@@ -2,16 +2,24 @@ import { errorText } from '@/shared/api/errorText';
 import { billingApi } from '@/shared/api/billing';
 import { PLANS, type InvoiceView } from '@saas/shared';
 import { useMutation } from '@tanstack/react-query';
-import type { ProColumns } from '@ant-design/pro-components';
+import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ProTable } from '@ant-design/pro-components';
 import { App, Descriptions, Drawer, Input, Modal, Space, Tag, Typography } from 'antd';
 import dayjs from 'dayjs';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { INVOICE_STATUS_META, formatCents } from './billing-view';
 import { useBillingInvalidate } from './use-billing-invalidate';
 
 /** 退款二次确认：手动输入「确认」二字解锁按钮（AC-11 双保险；断言用正则不按字面匹配） */
-function RefundModal({ invoice, onClose }: { invoice: InvoiceView; onClose: () => void }) {
+function RefundModal({
+  invoice,
+  onClose,
+  onRefunded,
+}: {
+  invoice: InvoiceView;
+  onClose: () => void;
+  onRefunded: () => void;
+}) {
   const { message } = App.useApp();
   const invalidate = useBillingInvalidate();
   const [text, setText] = useState('');
@@ -19,6 +27,9 @@ function RefundModal({ invoice, onClose }: { invoice: InvoiceView; onClose: () =
     mutationFn: () => billingApi.refund(invoice.id),
     onSuccess: (r) => {
       invalidate();
+      // 账单列表是 ProTable request 驱动、不在 React Query 管辖，invalidate 刷不到它——
+      // 必须显式 reload，否则列表状态滞留 paid 直到手动点刷新
+      onRefunded();
       message.success(`退款成功（流水号 ${r.refundTxnNo}），订阅已降级为 Free`);
       onClose();
     },
@@ -52,6 +63,7 @@ function RefundModal({ invoice, onClose }: { invoice: InvoiceView; onClose: () =
 /** 账单中心（AC-13）：ProTable 账单历史 + 模拟发票 Drawer + 仅 paid 可退（owner） */
 export function InvoiceCenter({ canRefund }: { canRefund: boolean }) {
   const { message } = App.useApp();
+  const tableRef = useRef<ActionType>(undefined);
   const [detail, setDetail] = useState<InvoiceView | null>(null);
   const [refundTarget, setRefundTarget] = useState<InvoiceView | null>(null);
 
@@ -94,18 +106,18 @@ export function InvoiceCenter({ canRefund }: { canRefund: boolean }) {
         return <Tag color={meta.color}>{meta.label}</Tag>;
       },
     },
-    {
-      title: '幂等键',
-      dataIndex: 'idemKey',
-      hideInSearch: true,
-      width: 240,
-      ellipsis: true,
-      render: (_, r) => (
-        <Typography.Text copyable={{ text: r.idemKey }} className="text-xs">
-          {r.idemKey}
-        </Typography.Text>
-      ),
-    },
+    // {
+    //   title: '幂等键',
+    //   dataIndex: 'idemKey',
+    //   hideInSearch: true,
+    //   width: 240,
+    //   ellipsis: true,
+    //   render: (_, r) => (
+    //     <Typography.Text copyable={{ text: r.idemKey }} className="text-xs">
+    //       {r.idemKey}
+    //     </Typography.Text>
+    //   ),
+    // },
     {
       title: '创建时间',
       dataIndex: 'createdAt',
@@ -139,6 +151,7 @@ export function InvoiceCenter({ canRefund }: { canRefund: boolean }) {
       <ProTable<InvoiceView>
         headerTitle="账单历史"
         rowKey="id"
+        actionRef={tableRef}
         columns={columns}
         cardBordered
         search={false}
@@ -183,11 +196,11 @@ export function InvoiceCenter({ canRefund }: { canRefund: boolean }) {
                   </Tag>
                 ),
               },
-              {
-                key: 'idemKey',
-                label: '幂等键',
-                children: <Typography.Text copyable>{detail.idemKey}</Typography.Text>,
-              },
+              // {
+              //   key: 'idemKey',
+              //   label: '幂等键',
+              //   children: <Typography.Text copyable>{detail.idemKey}</Typography.Text>,
+              // },
               {
                 key: 'createdAt',
                 label: '创建时间',
@@ -201,7 +214,13 @@ export function InvoiceCenter({ canRefund }: { canRefund: boolean }) {
         </Typography.Paragraph>
       </Drawer>
       {/* 条件渲染保证每次打开都是全新 Modal：输入的「确认」与退款 mutation 状态不残留 */}
-      {refundTarget && <RefundModal invoice={refundTarget} onClose={() => setRefundTarget(null)} />}
+      {refundTarget && (
+        <RefundModal
+          invoice={refundTarget}
+          onClose={() => setRefundTarget(null)}
+          onRefunded={() => tableRef.current?.reload()}
+        />
+      )}
     </>
   );
 }

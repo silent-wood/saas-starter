@@ -1,6 +1,7 @@
 import { billingApi } from '@/shared/api/billing';
+import { connectEvents } from '@/shared/api/events';
 import { PLANS, type SubscriptionView } from '@saas/shared';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   App,
@@ -19,9 +20,10 @@ import {
 } from 'antd';
 import { daysLeft, formatBytes, formatCents, usagePercent } from './billing-view';
 import dayjs from 'dayjs';
+import { QRCodeSVG } from 'qrcode.react';
 import { errorText } from '@/shared/api/errorText';
 import { useBillingInvalidate } from './use-billing-invalidate';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface OverviewProps {
   canSubscribe: boolean;
@@ -47,7 +49,7 @@ function StatusBanner({
       <Alert
         type="warning"
         showIcon
-        message={`续费失败，已进入宽限期（剩 ${view.graceDeadline ? daysLeft(view.graceDeadline) : 0} 天）`}
+        title={`续费失败，已进入宽限期（剩 ${view.graceDeadline ? daysLeft(view.graceDeadline) : 0} 天）`}
         description="宽限期内权益保留，期满将自动降级为 Free。可立即补缴恢复生效。"
         action={
           canSubscribe ? (
@@ -86,7 +88,7 @@ function PlanCards({ canSubscribe, canCancel, view }: PlanCardsProps) {
   const { message, modal } = App.useApp();
   const invalidate = useBillingInvalidate();
   const [cancelOpen, setCancelOpen] = useState(false);
-
+  const [payOrder, setPayOrder] = useState<{ txnNo: string; payUrl?: string } | null>(null);
   const trial = useMutation({
     mutationFn: billingApi.startTrial,
     onSuccess: () => {
@@ -99,11 +101,16 @@ function PlanCards({ canSubscribe, canCancel, view }: PlanCardsProps) {
   const subscribe = useMutation({
     mutationFn: billingApi.subscribe,
     onSuccess: (result) => {
-      invalidate();
       if (result.outcome === 'paid') {
+        invalidate();
         message.success(`订阅成功，账单号 ${result.invoiceNo ?? ''}`);
+      } else if (result.outcome === 'processing') {
+        // 已下单待回调确认：弹等待窗轮询查单（20 AC-12）。不 invalidate——
+        // 订阅状态没变，刷了也白刷还闪 UI
+        setPayOrder({ txnNo: result.txnNo!, payUrl: result.payUrl });
       } else {
         // 支付失败不抛错：active→past_due 走宽限期，其余状态不变（AC-05/08）
+        invalidate();
         message.warning('模拟支付失败：已生效订阅进入 3 天宽限期（权益保留），未生效订阅状态不变');
       }
     },
@@ -125,9 +132,6 @@ function PlanCards({ canSubscribe, canCancel, view }: PlanCardsProps) {
             <Descriptions.Item label="周期">30 天 / 月付</Descriptions.Item>
             <Descriptions.Item label="金额">{formatCents(plan.priceCents)}</Descriptions.Item>
           </Descriptions>
-          <Typography.Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
-            模拟支付，不产生真实扣款。本次支付生成唯一幂等键，重复提交不会重复扣费。
-          </Typography.Paragraph>
         </div>
       ),
       okText: '确认支付',
@@ -215,7 +219,102 @@ function PlanCards({ canSubscribe, canCancel, view }: PlanCardsProps) {
       </div>
       <UsageBoard />
       {cancelOpen && <CancelModal view={view} onClose={() => setCancelOpen(false)} />}
+      {payOrder && (
+        <PayWaitModal
+          txnNo={payOrder.txnNo}
+          payUrl={payOrder.payUrl}
+          onClose={(paid) => {
+            setPayOrder(null);
+            if (paid) invalidate();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** 支付等待弹窗：二维码/链接 + 2s轮询， paid 即停并刷行 */
+function PayWaitModal({
+  txnNo,
+  payUrl,
+  onClose,
+}: {
+  txnNo: string;
+  payUrl?: string;
+  onClose: (paid: boolean) => void;
+}) {
+  const { message } = App.useApp();
+  const invalidate = useBillingInvalidate();
+  const queryClient = useQueryClient();
+
+  // SSE 订阅（NotificationBell 同款模式）：终态帧到达即 invalidate 触发 refetch——
+  // 信任但验证，不按 payload 直接改 UI，终态判定仍由 getOrderStatus 响应驱动
+  useEffect(() => {
+    return connectEvents({
+      'billing.order.updated': (payload) => {
+        const p = payload as { txnNo?: string };
+        // 前缀匹配命中 ['billing-order', txnNo]（不含 tick 的固定 key）
+        if (p?.txnNo === txnNo)
+          void queryClient.invalidateQueries({ queryKey: ['billing-order', txnNo] });
+      },
+    });
+  }, [txnNo, queryClient]);
+
+  const { data, isError } = useQuery({
+    // 固定 queryKey + refetchInterval 标准轮询（不再用 tick 换 key：避免缓存条目堆积，
+    // 网络面板可清晰看到同一查询的周期性 refetch）
+    queryKey: ['billing-order', txnNo],
+    queryFn: () => billingApi.getOrderStatus(txnNo),
+    // 10s 兜底轮询：主链路是 SSE 终态推送，轮询只覆盖丢帧（断线间隙/降级态）场景
+    refetchInterval: 10_000,
+    staleTime: 0,
+  });
+
+  useEffect(() => {
+    if (data?.status === 'paid') {
+      invalidate();
+      message.success('支付成功，订阅已生效');
+      onClose(true);
+    }
+    if (data?.status === 'void') {
+      message.warning('订单已超时关闭，请重新发起订阅');
+      onClose(false);
+    }
+    // message/invalidate 引用稳定；onClose 每渲染重建但终态只触发一次（modal 随 payOrder 置空即卸载）
+  }, [data?.status, invalidate, message, onClose]);
+
+  return (
+    <Modal title="等待支付" open onCancel={() => onClose(false)} footer={null}>
+      <Space direction="vertical" className="w-full items-center py-4">
+        {payUrl ? (
+          <>
+            {/* qrcode.react 本地生成：不把支付链接泄露给第三方服务（原 qrserver 方案已替换） */}
+            <div className="rounded border border-gray-200 bg-white p-2">
+              <QRCodeSVG value={payUrl} size={176} marginSize={1} />
+            </div>
+            <Typography.Link href={payUrl} target="_blank">
+              无法扫码？点此打开支付链接
+            </Typography.Link>
+            {/* 沙箱提示：真实支付宝扫沙箱码必提示「二维码已失效」，必须用沙箱钱包 */}
+            {payUrl.includes('alipay') && (
+              <Alert
+                type="info"
+                showIcon
+                message="沙箱环境请用「支付宝沙箱版」App 扫码"
+                description="沙箱订单仅在沙箱体系内有效，真实支付宝扫码会提示二维码失效。沙箱版 App 及买家账号在开放平台「沙箱」控制台获取（仅 Android）。"
+              />
+            )}
+            <Typography.Text type="secondary" className="text-xs">
+              支付完成后自动生效并刷新，无需手动操作
+            </Typography.Text>
+          </>
+        ) : isError ? (
+          <Typography.Text type="danger">订单查询异常，请关闭弹窗后重新发起</Typography.Text>
+        ) : (
+          <Spin tip="正在生成支付订单…" />
+        )}
+      </Space>
+    </Modal>
   );
 }
 

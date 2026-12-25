@@ -4,14 +4,15 @@
  * 绝不能标 @Roles（SkipTenant 下 req.userRole 恒 undefined，RBAC 一律 403）。
  */
 import { Body, Controller, Inject, Post } from '@nestjs/common';
-import { z } from 'zod';
+import * as z from 'zod';
 import { SkipTenant } from '../../common/decorators/skip-tenant.decorator.ts';
 import { PRISMA } from '../../prisma/prisma.module.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import { BillingScanService } from '../billing/billing-scan.service.ts';
 import { ReconcileService } from '../billing/reconcile.service.ts';
 import { LossDetectorService } from '../billing/loss-detector.service.ts';
-import { MockPaymentGateway } from '../billing/mock.gateway.ts';
+import { PAYMENT_GATEWAY, type PaymentGateway } from '../billing/payment-gateway.ts';
+import { BillingService } from '../billing/billing.service.ts';
 
 // 宽松用 z.string()：zod4 的 z.string().datetime() 属过渡 API，演练端点不必强校验格式
 const tickSchema = z.object({ at: z.string().optional() });
@@ -20,7 +21,8 @@ const tickSchema = z.object({ at: z.string().optional() });
 export class DevController {
   constructor(
     private readonly scan: BillingScanService,
-    private readonly gateway: MockPaymentGateway,
+    @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
+    private readonly billing: BillingService,
     private readonly reconcile: ReconcileService,
     private readonly lossDetector: LossDetectorService,
     @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
@@ -33,11 +35,26 @@ export class DevController {
     return this.scan.tick(body.at ? new Date(body.at) : undefined);
   }
 
-  /** 下一笔模拟支付确定性失败（AC-05/06 演练主入口） */
+  /** 下一笔模拟支付确定性失败（AC-05/06 演练主入口；仅 mock 网关支持） */
   @Post('gateway/fail-next')
   @SkipTenant()
   failNext() {
+    if (typeof this.gateway.markFailNext !== 'function') {
+      return { ok: false, reason: '当前 provider 不支持失败注入（仅 mock）' };
+    }
     this.gateway.markFailNext();
+    return { ok: true };
+  }
+
+  /** 运行时切换 mock 强制 processing（20 AC-03/04 e2e 入口；仅 mock 网关支持） */
+  @Post('gateway/force-processing')
+  @SkipTenant()
+  forceProcessing(@Body({ schema: z.object({ on: z.boolean() }) }) body: { on: boolean }) {
+    const mock = this.gateway as { setForceProcessing?: (on: boolean) => void };
+    if (typeof mock.setForceProcessing !== 'function') {
+      return { ok: false, reason: '当前 provider 不支持（仅 mock）' };
+    }
+    mock.setForceProcessing(body.on);
     return { ok: true };
   }
 
@@ -57,8 +74,8 @@ export class DevController {
   ) {
     const tid = body.tenantId ?? 'sim-tenant';
     const tag = `SIM-${Date.now()}`;
-    await this.gateway.charge({ tenantId: tid, amountCents: 2900, refIdemKey: tag });
-    await this.gateway.charge({ tenantId: tid, amountCents: 2900, refIdemKey: tag });
+    await this.gateway.createOrder({ tenantId: tid, amountCents: 2900, refIdemKey: tag });
+    await this.gateway.createOrder({ tenantId: tid, amountCents: 2900, refIdemKey: tag });
     // 负金额行不能走 gateway.charge——资损规则②前置会 422 拒收；演练须直接写库
     await this.prisma.gatewayTransaction.create({
       data: {
@@ -72,5 +89,43 @@ export class DevController {
     });
     await this.lossDetector.scan();
     return { ok: true, tag };
+  }
+
+  @Post('billing/notify-simulate')
+  @SkipTenant()
+  async notifySimulate(
+    @Body({
+      schema: z.object({
+        scenario: z.enum(['valid', 'replay', 'amount-mismatch', 'closed', 'after-close']),
+        txnNo: z.string(),
+      }),
+    })
+    body: {
+      scenario: 'valid' | 'replay' | 'amount-mismatch' | 'closed' | 'after-close';
+      txnNo: string;
+    },
+  ) {
+    const txn = await this.prisma.gatewayTransaction.findUniqueOrThrow({
+      where: { txnNo: body.txnNo },
+    });
+    const amount = body.scenario === 'amount-mismatch' ? txn.amountCents + 100 : txn.amountCents;
+    const tradeStatus =
+      body.scenario === 'closed' || body.scenario === 'after-close'
+        ? ('closed' as const)
+        : ('paid' as const);
+    const first = await this.billing.confirmPayment({
+      outTradeNo: body.txnNo,
+      tradeStatus,
+      amountCents: amount,
+    });
+    const second =
+      body.scenario === 'replay'
+        ? await this.billing.confirmPayment({
+            outTradeNo: body.txnNo,
+            tradeStatus: 'paid',
+            amountCents: txn.amountCents,
+          })
+        : undefined;
+    return { first, second: second ?? null };
   }
 }

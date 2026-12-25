@@ -67,6 +67,8 @@ export function setupApp(app: INestApplication): INestApplication {
     /^\/api\/v1\/files\/multipart\/[^/]+\/chunks\/[0-9]+$/,
     express.raw({ type: '*/*', limit: '10mb' }),
   );
+  app.use(express.urlencoded({ extended: true }));
+
   // Swagger：仅非生产开放
   if (config.get<string>('nodeEnv') !== 'production') {
     const doc = SwaggerModule.createDocument(

@@ -543,6 +543,7 @@ enum InvoiceStatus {
   refunded
   void
   failed
+  processing
 }
 
 enum GatewayTxnType {
@@ -553,6 +554,7 @@ enum GatewayTxnType {
 enum GatewayTxnStatus {
   success
   failed
+  processing
 }
 
 enum IdemStatus {
@@ -704,6 +706,7 @@ model ReconcileDiff {
   @@index([reconcileDate, status])
   @@map("reconcile_diffs")
 }
+
 
 // ─────────────────────────────────────────────────────────────
 // 附：Prisma schema 语法备忘（纯注释，不参与建表，写模型时对照用）

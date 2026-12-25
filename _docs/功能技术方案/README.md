@@ -140,6 +140,7 @@
 | 17 | 知识库文档预览 | 已实现 | v1.0 | 纯前端方案：复用 downloadBlob 双模式取流（零后端改动，AC-09 断言），pdf 走 blob URL + iframe 原生渲染、txt/md 纯文本（不引渲染库）+ 1MB 截断；错误态重试/下载兜底；施工代码见 17-实施步骤.md |
 | 18 | 订阅与支付 | 已确认 | v1.0 | GET /billing/plans、GET /billing/subscription、POST /billing/{trial,subscribe,cancel,refund}、GET /billing/invoices(/:id)、GET/POST /billing/reconcile-diffs(/:id/explain)；多子流程升级为目录 [`18-订阅与支付/`](./18-订阅与支付/index.md)（index + 后端 + 前端）；实施步骤见 [`18-实施步骤.md`](./18-实施步骤.md) |
 | 19 | 实时协作（SSE 降级） | 已确认 | v1.0 | GET /events/stream（SSE）；事件类型 notification / resources.changed / ai.document.ready / heartbeat；前端 EventSource 封装（退避重连 + 30s 轮询兜底）+ presence 降级（last_active_at 节流 5min）；实施步骤见 [`19-实施步骤.md`](./19-实施步骤.md) |
+| 20 | 支付宝沙箱支付接入 | 已确认 | v1.0 | POST /billing/notify/alipay（回调验签）、GET /billing/orders/:txnNo（查单轮询）、POST dev/billing/notify-simulate；改造 POST /billing/subscribe 同步 charge → 统一异步化（createOrder → processing → 回调确认）；PaymentGateway v2（createOrder/handleNotify/refund/queryBill + channel）；gateway_txn_status 与 invoice_status 各加 processing |
 
 > 编号按《01-注册与登录》§1.3 的规划序列固定，**不等于落地顺序**。06 提前于 04/05 落地，是为了让后面所有业务接口都能直接用上角色判定与审计留痕，避免先写接口再回头补权限。
 >

@@ -180,7 +180,7 @@ export const invoiceSchema = z.object({
   /** 实付金额，单位：分（30 天周期按月价全额计） */
   amountCents: z.number().int(),
   /** 账单状态：paid 已支付 / refunded 已退款 / void 作废 / failed 支付失败 */
-  status: z.enum(['paid', 'refunded', 'void', 'failed']),
+  status: z.enum(['paid', 'refunded', 'void', 'failed', 'processing']),
   /** 幂等键（与订阅/支付请求一一对应，三层防重的第二层；账单历史展示列） */
   idemKey: z.string(),
   /** 创建时间（ISO 字符串） */
@@ -237,13 +237,15 @@ export type ReconcileDiffListResult = z.infer<typeof reconcileDiffListResultSche
 
 /** POST /billing/subscribe  出参：failed 不抛错 */
 export const subscribeResultSchema = z.object({
-  outcome: z.enum(['paid', 'filed']),
+  outcome: z.enum(['paid', 'failed', 'processing']),
   /** paid 时返沪i：账单id */
   invoiceId: z.string().optional(),
   /** paid 时返回：账单好 INV-yyyymmdd-xxxx */
   invoiceNo: z.string().optional(),
   /** 本次渠道流水号（成功失败都有） */
   txnNo: z.string().optional(),
+  /** processing时 返回：支付连接（沙箱收银台） */
+  payUrl: z.string().optional(),
 });
 export type SubscribeResult = z.infer<typeof subscribeResultSchema>;
 
@@ -254,3 +256,12 @@ export const refundResultSchema = z.object({
   refundTxnNo: z.string(),
 });
 export type RefundResult = z.infer<typeof refundResultSchema>;
+
+/** GET /billing/orders:txnNo 出参：订单支付状态（前端 2S轮询） */
+export const orderStatusSchema = z.enum(['processing', 'paid', 'failed', 'void']);
+export type OrderStatus = z.infer<typeof orderStatusSchema>;
+export const orderStatusResultSchema = z.object({
+  status: orderStatusSchema,
+  payUrl: z.string().optional(),
+});
+export type OrderStatusResult = z.infer<typeof orderStatusResultSchema>;

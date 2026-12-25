@@ -2,6 +2,7 @@ import {
   type BillingUsage,
   type CancelInput,
   type InvoiceListResult,
+  type OrderStatusResult,
   type RefundResult,
   type SubscribeInput,
   type SubscribeResult,
@@ -18,6 +19,8 @@ export const billingApi = {
   getSubscription: () => api.get<SubscriptionView>('/billing/subscription'),
   /** 全维度用量看板 */
   getUsage: () => api.get<BillingUsage>('/billing/usage'),
+  /** 查单轮询（20 AC-12）：subscribe 返回 processing 后 2s 一次 */
+  getOrderStatus: (txnNo: string) => api.get<OrderStatusResult>(`/billing/orders/${txnNo}`),
   /** 账单历史 */
   listInvoices: (page: number, pageSize: number) =>
     api.get<InvoiceListResult>('/billing/invoices', { params: { pageSize, page } }),
