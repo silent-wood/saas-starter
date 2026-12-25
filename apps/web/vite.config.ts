@@ -35,5 +35,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
+    // 默认 5s 在 CI 共享 runner 上不够：jsdom 渲染整页（antd 全量组件树）
+    // 本地就接近上限，CI 上必超时（run #20 实测 audit-log/notifications 两用例挂）
+    testTimeout: 20_000,
   },
 });
