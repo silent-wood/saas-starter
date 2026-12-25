@@ -106,18 +106,18 @@ export function InvoiceCenter({ canRefund }: { canRefund: boolean }) {
         return <Tag color={meta.color}>{meta.label}</Tag>;
       },
     },
-    {
-      title: '幂等键',
-      dataIndex: 'idemKey',
-      hideInSearch: true,
-      width: 240,
-      ellipsis: true,
-      render: (_, r) => (
-        <Typography.Text copyable={{ text: r.idemKey }} className="text-xs">
-          {r.idemKey}
-        </Typography.Text>
-      ),
-    },
+    // {
+    //   title: '幂等键',
+    //   dataIndex: 'idemKey',
+    //   hideInSearch: true,
+    //   width: 240,
+    //   ellipsis: true,
+    //   render: (_, r) => (
+    //     <Typography.Text copyable={{ text: r.idemKey }} className="text-xs">
+    //       {r.idemKey}
+    //     </Typography.Text>
+    //   ),
+    // },
     {
       title: '创建时间',
       dataIndex: 'createdAt',
@@ -196,11 +196,11 @@ export function InvoiceCenter({ canRefund }: { canRefund: boolean }) {
                   </Tag>
                 ),
               },
-              {
-                key: 'idemKey',
-                label: '幂等键',
-                children: <Typography.Text copyable>{detail.idemKey}</Typography.Text>,
-              },
+              // {
+              //   key: 'idemKey',
+              //   label: '幂等键',
+              //   children: <Typography.Text copyable>{detail.idemKey}</Typography.Text>,
+              // },
               {
                 key: 'createdAt',
                 label: '创建时间',

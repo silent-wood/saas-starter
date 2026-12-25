@@ -14,7 +14,8 @@ import { ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
 import { App, Button, Popconfirm, Select, Tag, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import dayjs from 'dayjs';
 import type { InviteItem, MemberItem } from '@saas/shared';
 import { ROLE_LABEL } from '@/constants/role';
@@ -27,7 +28,17 @@ export function MembersPage() {
   const { can, role } = usePermission();
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
-  const [inviteOpen, setInviteOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // 外部入口（工作台「邀请成员」）带 ?invite=1 直达：初始即打开邀请弹窗（与 resources ?create=1 同款模式）
+  const [inviteOpen, setInviteOpen] = useState(
+    () => can('member.invite') && searchParams.get('invite') === '1',
+  );
+  // 打开后清掉 query 参数：刷新/回退不再重弹，且保留弹窗受控权
+  useEffect(() => {
+    if (searchParams.get('invite') === '1') {
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   // 成员与邀请一起变（接受邀请后两边都要少/多一行），所以共用一个 queryKey
   const { data, isLoading } = useQuery({ queryKey: ['members'], queryFn: memberApi.list });

@@ -1,17 +1,22 @@
 /**
- * 工作台（设计稿 S2 及其红线标注）
+ * 工作台（设计稿 S2 及其红线标注；M5 后端就绪后点亮占位区）
  *
- * 结构：页头（标题 + 欢迎语 / 右上唯一主按钮「新建资源」）→ 操作按钮行（次按钮）
- * → 「最近资源」卡片（最近 3 条 + 查看全部 + 行内「查看」）。
+ * 结构：页头（标题 + 欢迎语 / 右上唯一主按钮「新建资源」）→ 快捷操作行（按权限渲染）
+ * → 用量统计卡（席位 / 存储 / AI 问答，≥90% 变色）→「最近资源」卡片（最近 3 条 + 查看全部）。
  * 红线：页头下距 16、区块间距 24、快捷按钮 h32 radius 6（antd 默认即 32/6）、
- * 空态 = 引导第一个操作、加载 = Skeleton（List loading 内建）、失败 = 卡片 Alert + 重试。
+ * 空态 = 引导第一个操作、加载 = Skeleton、失败 = 卡片 Alert + 重试。
  *
- * 统计卡（综合用量 / 存储用量 / AI 调用次数，含 ≥90% 变色规则）依赖订阅与配额后端
- * （设计稿 S7/S8 里程碑，当前后端无对应接口），暂不渲染，接口就绪后补齐。
- * 「上传文件 / 邀请成员 / 查看账单」同理——按设计稿保留位置但禁用，不放死功能。
+ * 原设计稿统计卡/快捷按钮因「后端无接口」禁用占位——M5 交付 billingUsage / 账单 /
+ * 邀请 / 上传后全部点亮；用量接口失败时统计区静默降级（不阻塞工作台其余区块）。
  */
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Empty, List, Typography } from 'antd';
+import {
+  FileTextOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  TeamOutlined,
+  UploadOutlined,
+} from '@ant-design/icons';
+import { Alert, Button, Card, Empty, List, Progress, Skeleton, Typography } from 'antd';
 import { resourceCategoryLabel } from '@saas/shared';
 import type { ResourceItem } from '@saas/shared';
 import { useQuery } from '@tanstack/react-query';
@@ -19,7 +24,9 @@ import dayjs from 'dayjs';
 import { useNavigate } from 'react-router';
 import { useAuthStore } from '@/stores/auth';
 import { usePermission } from '@/hooks/usePermission';
+import { billingApi } from '@/shared/api/billing';
 import { resourceApi } from '@/shared/api/resource';
+import { formatBytes, usagePercent } from './billing/billing-view';
 
 /** 相对时间：与设计稿「2 小时前更新」口径一致，不引入 dayjs 插件 */
 function relativeTime(iso: string): string {
@@ -31,12 +38,74 @@ function relativeTime(iso: string): string {
   return `${dayjs(iso).format('YYYY-MM-DD')} 更新`;
 }
 
+/**
+ * 用量统计卡（S7/S8）：席位 / 存储 / AI 问答三维度。
+ * 数据与订阅页用量看板同源（billingApi.getUsage），口径一致；
+ * ≥90% 红条预警。失败静默返回 null：工作台不因统计接口抖动整页报错。
+ */
+function UsageCards() {
+  const { data, isLoading } = useQuery({
+    queryKey: ['billing-usage'],
+    queryFn: billingApi.getUsage,
+  });
+  if (isLoading) {
+    return (
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {[1, 2, 3].map((i) => (
+          <Card key={i} size="small">
+            <Skeleton active paragraph={{ rows: 1 }} title={false} />
+          </Card>
+        ))}
+      </div>
+    );
+  }
+  if (!data) return null;
+  const cards = [
+    {
+      title: '席位',
+      used: data.seats.used,
+      limit: data.seats.limit,
+      text: `${data.seats.used} / ${data.seats.limit}`,
+    },
+    {
+      title: '存储',
+      used: data.storageBytes.used,
+      limit: data.storageBytes.limit,
+      text: `${formatBytes(data.storageBytes.used)} / ${formatBytes(data.storageBytes.limit)}`,
+    },
+    {
+      title: 'AI 问答',
+      used: data.aiCalls.used,
+      limit: data.aiCalls.limit,
+      text: `${data.aiCalls.used} / ${data.aiCalls.limit} 次/月`,
+    },
+  ];
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      {cards.map((c) => {
+        const pct = usagePercent(c.used, c.limit);
+        return (
+          <Card key={c.title} size="small">
+            <div className="mb-1 flex items-center justify-between text-sm">
+              <span>{c.title}</span>
+              <span className="text-gray-500">{c.text}</span>
+            </div>
+            {/* 超用（理论不可达，防御性）：红条提示而非静默 */}
+            <Progress percent={pct} showInfo={false} status={pct >= 90 ? 'exception' : 'normal'} />
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
 function Dashboard() {
   const navigate = useNavigate();
   const { can } = usePermission();
   const user = useAuthStore((s) => s.user);
 
   const canWrite = can('resource.write');
+  const canInvite = can('member.invite');
 
   // 最近资源：项目标准取数模式（react-query），失败态交给 isError
   const { data, isLoading, isError, refetch } = useQuery({
@@ -68,12 +137,27 @@ function Dashboard() {
 
       {/* 区块间距 24 */}
       <div className="flex flex-col gap-6">
-        {/* 操作按钮行（对应功能未上线，禁用占位对齐设计稿；均为次按钮） */}
+        {/* 快捷操作行：M5 后端就绪，按权限点亮（原占位禁用已移除） */}
         <div className="flex gap-4">
-          <Button disabled>上传文件</Button>
-          <Button disabled>邀请成员</Button>
-          <Button disabled>查看账单</Button>
+          {canWrite && (
+            <Button icon={<UploadOutlined />} onClick={() => navigate('/app/resources?create=1')}>
+              上传文件
+            </Button>
+          )}
+          {canInvite && (
+            <Button icon={<TeamOutlined />} onClick={() => navigate('/app/members?invite=1')}>
+              邀请成员
+            </Button>
+          )}
+          {can('billing.view') && (
+            <Button icon={<FileTextOutlined />} onClick={() => navigate('/app/billing')}>
+              查看账单
+            </Button>
+          )}
         </div>
+
+        {/* 用量统计卡（席位 / 存储 / AI 问答） */}
+        <UsageCards />
 
         {/* 最近资源 */}
         <Card
