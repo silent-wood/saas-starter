@@ -1,6 +1,6 @@
 # 19 实时协作（SSE 降级实现）
 
-> 版本 v1.1 ｜ 更新 2026-12-22 ｜ 状态：已确认
+> 版本 v1.1 ｜ 更新 2026-12-25 ｜ 状态：已实现（2026-12-25 收口）
 > 确认：李顺 · 2026-12-21 ｜ 变更：v1.1（2026-12-22）——v1.0 的 EventSource 取流在 Authorization header 鉴权体系下不可行（本项目 JWT 走 Authorization header，M4 的 ai.controller 已明确 EventSource 带不了该头），v1.1 改为 **fetch 长连接消费 GET /events/stream**（复用 consumeSse 半帧缓冲思路泛化成「持续消费不随 done 结束」的版本），重连/轮询兜底语义不变
 > 关联：《需求文档》§5.5、《技术方案设计》§5.10、《测试计划》§4.8、[12-消息通知](../12-消息通知.md)（通知事件源）
 >
@@ -116,3 +116,9 @@ sequenceDiagram
 - 单测：hub 注册/注销/publish 广播范围（模拟 Response 集）；退避序列；去重窗口。
 - e2e：AC-01~AC-05、AC-09、AC-10 对齐 TC-SSE-001~004 与 TC-NTF-001/006（Supertest/原生 http 持流断言，逐事件解析 text/event-stream 帧；heartbeat 用例直调 hub 触发，不等 35s）。
 - 手工：双浏览器双租户隔离演示；断网 10s 恢复后补偿拉取。
+
+## 6. 实际与方案的偏差（2026-12-25 实现后补）
+
+- 主体按 v1.1 原文落地：fetch 长连接消费 `GET /events/stream`、hub 两层 Map（租户 + userId）、单一定时器 30s heartbeat（`SseHubService.HEARTBEAT_INTERVAL_MS`）、不发 `retry:` 帧、`last_active_at` 节流接线 TenantGuard，均无偏差。
+- heartbeat 的 e2e 用例按 §5 约定直调 hub 触发一帧断言，不等真实 30s 定时器（`heartbeat` 方法公开供测试直调，AC-05）。
+- 事件源自然扩展：20 号支付宝接入后新增 `billing.order.updated` 订单终态推送事件（经同一 hub 通道，前端命中后 invalidate 查单查询），不在本方案 §2.2 事件清单内，随 20 号方案修订流转。
