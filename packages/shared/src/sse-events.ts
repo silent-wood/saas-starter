@@ -8,6 +8,7 @@ export const SSE_EVENT_TYPES = [
   'notification',
   'resources.changed',
   'ai.document.ready',
+  'billing.order.updated',
   'heartbeat',
 ] as const;
 export type SseEventType = (typeof SSE_EVENT_TYPES)[number];
@@ -43,3 +44,14 @@ export const sseAiDocumentReadyPayloadSchema = z.object({
   status: z.enum(['ready', 'failed']),
 });
 export type SseAiDocumentReadyPayload = z.infer<typeof sseAiDocumentReadyPayloadSchema>;
+
+/**
+ * billing.order.updated 载荷（20 号支付弹窗）：网关回调确认后的订单终态推送。
+ * 前端收到后 invalidate 订单查询（信任但验证：不直接按 payload 改 UI，重查单确认），
+ * 10s 兜底轮询保留——推送丢帧（断线间隙）时靠它收口。
+ */
+export const sseBillingOrderPayloadSchema = z.object({
+  txnNo: z.string(),
+  status: z.enum(['paid', 'void']),
+});
+export type SseBillingOrderPayload = z.infer<typeof sseBillingOrderPayloadSchema>;

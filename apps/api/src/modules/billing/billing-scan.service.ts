@@ -53,7 +53,7 @@ export class BillingScanService implements OnModuleInit, OnModuleDestroy {
    * 一次扫描。at 是模拟时钟（e2e/演示推进），所有到期判定与 at 比较。
    * 单租户迁移失败只 warn 不中断——一轮扫描扫完所有到期行，别让一坏拖垮全部。
    */
-  async tick(at = new Date()): Promise<{ expired: number; retried: number }> {
+  async tick(at = new Date()): Promise<{ expired: number; retried: number; notified: number }> {
     // ── 三类到期 → expired（一次 findMany 收敛，避免三轮查询）──
     const dueRows = await this.prisma.subscription.findMany({
       where: {
@@ -75,9 +75,16 @@ export class BillingScanService implements OnModuleInit, OnModuleDestroy {
         .catch((err) => this.logger.warn(`到期迁移失败 tenant=${row.tenantId}: ${err as Error}`));
     }
 
+    // ── 弃单关单（20 AC-08）：processing 超 24h → invoice void + txn failed ──
+    await this.billing
+      .closeStaleOrders(at)
+      .catch((err) => this.logger.warn(`关单失败: ${err as Error}`));
+
     // ── billing-retry（AC-06）：past_due 且仍在宽限期内，每日重试 ──
     // 次数上限由宽限期时长天然约束（3 天宽限 = 最多 3 次），无需计数器。
-    // 幂等键服务端确定性生成 `retry-{period}`：同月重试 replay 只扣一次；
+    // 幂等键服务端确定性生成 `retry-{tenantId}-{period}`：同月重试 replay 只扣一次；
+    // 必须带 tenantId——PaymentIdempotency.idemKey 全局唯一，无租户前缀时多租户
+    // 共享同键，第二个租户会 replay 第一个租户的支付快照（跨租户串账，e2e FP-6 抓出）。
     // subscribe 依赖 AsyncLocalStorage 租户上下文，tick 无请求态，用 run 包裹。
     const retryRows = await this.prisma.subscription.findMany({
       where: { status: 'past_due', graceDeadline: { gt: at } },
@@ -85,14 +92,18 @@ export class BillingScanService implements OnModuleInit, OnModuleDestroy {
     });
     const period = at.toISOString().slice(0, 7);
     let retried = 0;
+    let notified = 0;
     for (const row of retryRows) {
-      const ok = await tenantContext
+      const r = await tenantContext
         .run({ tenantId: row.tenantId }, () =>
-          this.billing.subscribe('pro', 'system', `retry-${period}`),
+          this.billing.subscribe('pro', 'system', `retry-${row.tenantId}-${period}`),
         )
-        .then((r) => r.outcome === 'paid')
-        .catch(() => false); // charge 失败抛 PAYMENT_FAILED：明天再试，静默
-      if (ok) retried += 1;
+        .catch(() => null); // createOrder 异常：明天再试
+      if (r?.outcome === 'paid') retried += 1;
+      if (r?.outcome === 'processing' && r.payUrl) {
+        await this.billing.notifyPayPending(row.tenantId, r.payUrl).catch(() => undefined);
+        notified += 1;
+      }
     }
 
     // ── reconcile 跨日顺带（仅降级模式；BullMQ 模式有独立每日 scheduler）──
@@ -105,6 +116,6 @@ export class BillingScanService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.lossDetector.scan().catch(() => undefined);
-    return { expired, retried };
+    return { expired, retried, notified };
   }
 }

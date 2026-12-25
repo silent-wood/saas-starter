@@ -59,6 +59,8 @@ export const ERROR_CODES = {
   MULTIPART_INCOMPLETE: 'MULTIPART_INCOMPLETE',
   /** 无可退账单 / 已退款再退 */
   REFUND_NOT_ALLOWED: 'REFUND_NOT_ALLOWED',
+  /** 查账单 404 */
+  BILLING_ORDER_NOT_FOUND: 'BILLING_ORDER_NOT_FOUND',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

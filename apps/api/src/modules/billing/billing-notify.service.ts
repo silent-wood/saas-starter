@@ -66,7 +66,9 @@ export class BillingNotifyService {
       where: { id: { in: members.map((m) => m.userId) } },
       select: { id: true, email: true },
     });
-    await Promise.all([
+    // allSettled 而非 all：站内信落库不能因某个成员的邮件失败被放弃——
+    // Promise.all 首个 reject 会让外层 .catch 提前返回，其余站内信尚未落库
+    await Promise.allSettled([
       ...users.map((u) =>
         this.prisma.notification.create({
           data: {

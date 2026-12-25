@@ -11,3 +11,7 @@
  */
 // 与 main.ts 同理，且同样按 NODE_ENV 独占加载环境文件（e2e 未设置 NODE_ENV → 读 .env）
 import '../src/config/load-env.ts';
+
+// e2e 一律强制 mock 网关：开发者本机 .env 可能开着 GATEWAY_PROVIDER=alipay（沙箱联调），
+// 不锁定会让 subscribe e2e 打真实沙箱、fail-next/force-processing 注入端点失效。
+process.env.GATEWAY_PROVIDER = 'mock';

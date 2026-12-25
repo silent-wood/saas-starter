@@ -8,6 +8,7 @@ import { PRISMA } from '../../prisma/prisma.module.ts';
 import type { ExtendedPrismaClient } from '../../prisma/prisma.service.ts';
 import { Prisma } from '../../generated/prisma/client.ts';
 import type { DiffType } from '../../generated/prisma/enums.ts';
+import { PAYMENT_GATEWAY, type PaymentGateway } from './payment-gateway.ts';
 
 interface DiffCandidate {
   diffType: DiffType;
@@ -20,7 +21,10 @@ interface DiffCandidate {
 export class ReconcileService {
   private readonly logger = new Logger(ReconcileService.name);
 
-  constructor(@Inject(PRISMA) private readonly prisma: ExtendedPrismaClient) {}
+  constructor(
+    @Inject(PRISMA) private readonly prisma: ExtendedPrismaClient,
+    @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
+  ) {}
 
   /** 对账目标日（默认当天，dev/tick 演练可传模拟时钟的日期） */
   async run(date = new Date()): Promise<{ created: number }> {
@@ -28,7 +32,8 @@ export class ReconcileService {
     const dayStart = new Date(`${day}T00:00:00.000Z`);
     const dayEnd = new Date(dayStart.getTime() + 86_400_000);
 
-    const [txns, invoices] = await Promise.all([
+    const [channelBills, localTxns, invoices] = await Promise.all([
+      this.gateway.queryBill(date),
       this.prisma.gatewayTransaction.findMany({
         where: { createdAt: { gte: dayStart, lt: dayEnd } },
       }),
@@ -38,14 +43,16 @@ export class ReconcileService {
     ]);
 
     // 渠道流水按 txnNo 建索引；账单按 gatewayTxnNo 关联
-    const txnByNo = new Map(txns.map((t) => [t.txnNo, t]));
+    const billByNo = new Map(channelBills.map((b) => [b.txnNo, b]));
+    const localByNo = new Map(localTxns.map((t) => [t.txnNo, t]));
     const candidates: DiffCandidate[] = [];
 
     // ① system_only：invoice(paid) 声称的渠道流水不存在
     // ② amount_mismatch / status_mismatch：流水存在但金额或结果不一致
     for (const inv of invoices) {
-      const txn = inv.gatewayTxnNo ? txnByNo.get(inv.gatewayTxnNo) : undefined;
-      if (inv.status === 'paid' && !txn) {
+      const bill = inv.gatewayTxnNo ? billByNo.get(inv.gatewayTxnNo) : undefined;
+      const localTxn = inv.gatewayTxnNo ? localByNo.get(inv.gatewayTxnNo) : undefined;
+      if (inv.status === 'paid' && !bill) {
         candidates.push({
           diffType: 'system_only',
           gatewayTxnNo: inv.gatewayTxnNo,
@@ -54,36 +61,41 @@ export class ReconcileService {
         });
         continue;
       }
-      if (txn && txn.amountCents !== inv.amountCents) {
+      if (bill && bill.amountCents !== inv.amountCents) {
         candidates.push({
           diffType: 'amount_mismatch',
-          gatewayTxnNo: txn.txnNo,
+          gatewayTxnNo: bill.txnNo,
           invoiceId: inv.id,
-          detail: { channel: txn.amountCents, system: inv.amountCents },
+          detail: { channel: bill.amountCents, system: inv.amountCents },
         });
-      } else if (txn && inv.status === 'paid' && txn.status !== 'success') {
+      } else if (bill && inv.status === 'paid' && localTxn && localTxn.status !== 'success') {
         candidates.push({
           diffType: 'status_mismatch',
-          gatewayTxnNo: txn.txnNo,
+          gatewayTxnNo: bill.txnNo,
           invoiceId: inv.id,
-          detail: { channel: txn.status, system: inv.status },
+          detail: { channel: bill.status, system: inv.status },
         });
       }
     }
 
-    // ③ channel_only：渠道成功 charge 无对应 invoice（退款的 refund 流水不参与，
-    // 账单侧 refundedAt 与 refund 流水的关联属于退款审计口径，不在此比）
+    // ③ channel_only：渠道有、本地全无（20 步骤 6 语义修订——本地有 txn 而 invoice
+    // 缺失属发票管道异常，不再误报为渠道单边账；退款的 refund 流水不参与）
     const invoiceTxnNos = new Set(invoices.map((i) => i.gatewayTxnNo));
-    for (const txn of txns) {
-      if (txn.type === 'charge' && txn.status === 'success' && !invoiceTxnNos.has(txn.txnNo)) {
+    for (const bill of channelBills) {
+      if (
+        bill.type === 'charge' &&
+        bill.status === 'success' &&
+        !invoiceTxnNos.has(bill.txnNo) &&
+        !localByNo.has(bill.txnNo)
+      ) {
         candidates.push({
           diffType: 'channel_only',
-          gatewayTxnNo: txn.txnNo,
+          gatewayTxnNo: bill.txnNo,
           invoiceId: null,
           detail: {
-            tenantId: txn.tenantId,
-            amountCents: txn.amountCents,
-            refIdemKey: txn.refIdemKey,
+            tenantId: localByNo.get(bill.txnNo)?.tenantId ?? 'unknown',
+            amountCents: bill.amountCents,
+            refIdemKey: localByNo.get(bill.txnNo)?.refIdemKey,
           },
         });
       }

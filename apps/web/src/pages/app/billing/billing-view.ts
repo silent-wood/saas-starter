@@ -10,9 +10,10 @@ export const STATUS_META: Record<SubStatus, { label: string; color: string }> = 
   expired: { label: '已过期', color: 'default' },
 };
 
-/** 账单状态 -> 徽标 */
+/** 账单状态 -> 徽标（processing = 已下单待回调确认，20 号） */
 export const INVOICE_STATUS_META: Record<InvoiceView['status'], { label: string; color: string }> =
   {
+    processing: { label: '待支付', color: 'processing' },
     paid: { label: '已支付', color: 'success' },
     refunded: { label: '已退款', color: 'purple' },
     void: { label: '已作废', color: 'default' },
