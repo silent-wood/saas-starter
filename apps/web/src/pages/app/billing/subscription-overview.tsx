@@ -1,7 +1,7 @@
 import { billingApi } from '@/shared/api/billing';
 import { connectEvents } from '@/shared/api/events';
 import { PLANS, type SubscriptionView } from '@saas/shared';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   App,
@@ -245,30 +245,29 @@ function PayWaitModal({
 }) {
   const { message } = App.useApp();
   const invalidate = useBillingInvalidate();
-  const [tick, setTick] = useState(0);
+  const queryClient = useQueryClient();
 
-  // 兜底轮询降频到 10s：主链路已换成 SSE 终态推送（billing.order.updated），
-  // 轮询只负责覆盖推送丢帧（断线间隙 / 降级态）的场景
-  useEffect(() => {
-    const timer = setInterval(() => setTick((t) => t + 1), 10_000);
-    return () => clearInterval(timer);
-  }, []);
-
-  // SSE 订阅（NotificationBell 同款模式）：终态帧到达即 tick 重查——信任但验证，
-  // 不按 payload 直接改 UI，终态判定仍由 getOrderStatus 响应驱动（payload 可能丢帧后失真）
+  // SSE 订阅（NotificationBell 同款模式）：终态帧到达即 invalidate 触发 refetch——
+  // 信任但验证，不按 payload 直接改 UI，终态判定仍由 getOrderStatus 响应驱动
   useEffect(() => {
     return connectEvents({
       'billing.order.updated': (payload) => {
         const p = payload as { txnNo?: string };
-        if (p?.txnNo === txnNo) setTick((t) => t + 1);
+        // 前缀匹配命中 ['billing-order', txnNo]（不含 tick 的固定 key）
+        if (p?.txnNo === txnNo)
+          void queryClient.invalidateQueries({ queryKey: ['billing-order', txnNo] });
       },
     });
-  }, [txnNo]);
+  }, [txnNo, queryClient]);
 
   const { data, isError } = useQuery({
-    queryKey: ['billing-order', txnNo, tick],
+    // 固定 queryKey + refetchInterval 标准轮询（不再用 tick 换 key：避免缓存条目堆积，
+    // 网络面板可清晰看到同一查询的周期性 refetch）
+    queryKey: ['billing-order', txnNo],
     queryFn: () => billingApi.getOrderStatus(txnNo),
-    // 轮询驱动： tick 变化即重新请求；queryClient 不缓存
+    // 10s 兜底轮询：主链路是 SSE 终态推送，轮询只覆盖丢帧（断线间隙/降级态）场景
+    refetchInterval: 10_000,
+    staleTime: 0,
   });
 
   useEffect(() => {
