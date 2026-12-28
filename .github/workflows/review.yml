@@ -1,0 +1,125 @@
+# AI 代码评审：PR 新建/新推送时拉 diff 喂 LLM，意见贴回 PR
+# 定位是「咨询性评审」：不阻塞合并，机器能查的（类型/风格/测试）交给 ci.yml
+# 当前为 MOCK 模式：LLM 调用已注释，只跑通「抽 diff → 组评论 → 幂等发布」全链路
+name: AI Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write # 发 PR 评论需要
+
+# 同一 PR 的新推送取消旧评审（旧 diff 已过期，省 token）
+concurrency:
+  group: review-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 要拿基线分支做三方 diff
+
+      - name: 提取 diff
+        run: |
+          # 只评源码；锁文件无意义，测试文件由 CI 兜底不重复评审
+          git diff "origin/${{ github.base_ref }}...HEAD" \
+            --diff-filter=ACM \
+            -- '*.ts' '*.tsx' '*.json' \
+            ':(exclude)pnpm-lock.yaml' \
+            ':(exclude)**/*.spec.ts' ':(exclude)**/*.test.ts' \
+            > review.diff || true
+          # token 成本护栏：超长 diff 截断到 60KB（丢的部分在评论里注明）
+          head -c 60000 review.diff > prompt.diff
+          echo "diff_bytes=$(wc -c < prompt.diff)" >> "$GITHUB_ENV"
+
+      - name: 调用 LLM 评审
+        id: llm
+        # env:
+        #   API_KEY: ${{ secrets.LLM_API_KEY }}
+        #  LLM_MODEL: glm-4-flash        # ← 模型在这换
+        #  LLM_BASE_URL: https://open.bigmodel.cn/api/paas/v4   # ← 供应商在这换
+        run: |
+          if [ ! -s prompt.diff ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # ── 真实调用（熟悉后想启用时，取消本段和顶部 env 的注释即可）──
+          # cat > system-prompt.md << 'PROMPT'
+          # 你是多租户 SaaS 项目的资深代码评审员。评审原则：
+          # 1. 只报有把握的问题：逻辑 bug、安全漏洞、多租户越权（tenantId 缺失/串租户）、
+          #    幂等性缺陷、金额计算精度、并发竞态、错误吞掉不报。
+          # 2. 不报风格问题（lint 已管）、不报「建议加注释」类意见。
+          # 3. 每条意见给出：严重度（🔴阻断 / 🟡建议 / 🔵 nit）+ 所在文件与位置 + 问题说明 + 修改建议。
+          # 4. 没有问题时明确写「✅ 未发现阻断性问题」，不要硬凑意见。
+          # 5. 用中文，简短直接。
+          # PROMPT
+          #
+          # jq -n \
+          #   --arg model "glm-4-flash" \
+          #   --rawfile sys system-prompt.md \
+          #   --rawfile diff prompt.diff \
+          #   '{model: $model,
+          #     messages: [
+          #       {role: "system", content: $sys},
+          #       {role: "user",  content: ("评审以下 diff（与目标分支三方对比）：\n\n" + $diff)}
+          #     ],
+          #     temperature: 0.2}' > payload.json
+          #
+          # http_code=$(curl -sS -o response.json -w "%{http_code}" \
+          #   -H "Authorization: Bearer $API_KEY" \
+          #   -H "Content-Type: application/json" \
+          #   -d @payload.json \
+          #   https://open.bigmodel.cn/api/paas/v4/chat/completions)
+          #
+          # if [ "$http_code" != "200" ]; then
+          #   echo "LLM 调用失败 HTTP $http_code"; cat response.json; exit 1
+          # fi
+          # jq -r '.choices[0].message.content' response.json > review.md
+          # test -s review.md || { echo "LLM 返回为空"; exit 1; }
+
+          # ── mock 输出：不花钱跑通全链路，顺便显示 diff 统计验证抽取逻辑 ──
+          {
+            echo "**[MOCK 评审]** 真实 LLM 调用已注释，此处为流程演示输出。"
+            echo ""
+            echo "- diff 大小：${{ env.diff_bytes }} 字节（若为 0 说明抽取范围全被 exclude 了，检查 git diff 命令）"
+            echo "- 变更文件："
+            echo '```'
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" | head -20
+            echo '```'
+          } > review.md
+
+      - name: 发布评审评论（幂等更新）
+        if: steps.llm.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 标记头用于识别自己的历史评论：有则 PATCH 更新，无则新建——
+          # 每次推送只保留一条最新评审，不堆楼层
+          MARKER="<!-- ai-review-bot -->"
+          {
+            echo "$MARKER"
+            echo ""
+            echo "> 评审对象：${{ github.event.pull_request.head.sha }}"
+            echo ""
+            cat review.md
+          } > comment.md
+
+          comment_id=$(gh api \
+            "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
+            --jq ".[] | select(.body | startswith(\"$MARKER\")) | .id" | head -1)
+
+          if [ -n "$comment_id" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$comment_id" \
+              -f body=@comment.md
+          else
+            gh api -X POST \
+              "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
+              -f body=@comment.md
+          fi

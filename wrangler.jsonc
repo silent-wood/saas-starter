@@ -1,0 +1,12 @@
+// Cloudflare Workers 静态资源部署配置（M6，替代 Pages 流程——新账号已无 Pages 入口）
+// 构建产物由 Build command 生成到 apps/web/dist，Deploy command（npx wrangler deploy）读取本文件发布
+{
+  "name": "saas-starter-web",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    // Vite 构建产物目录（相对仓库根，与 Workers 构建的 Path=/ 一致）
+    "directory": "./apps/web/dist",
+    // SPA history 路由 fallback：未命中静态文件时回 index.html（等价 Pages 的 _redirects）
+    "not_found_handling": "single-page-application"
+  }
+}

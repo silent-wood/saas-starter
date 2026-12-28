@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 440">
+  <defs>
+    <marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 Z" fill="#1A56DB"/>
+    </marker>
+  </defs>
+  <g font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif">
+    <rect width="720" height="440" fill="#FFFFFF"/>
+    <text x="360" y="26" text-anchor="middle" font-size="15" font-weight="700" fill="#1E293B">第 2 步 · env 接线：chatReady / embedReady 独立判定（D-02）</text>
+
+    <rect x="230" y="44" width="260" height="46" rx="8" fill="#1A56DB"/>
+    <text x="360" y="65" text-anchor="middle" font-size="12.5" font-weight="700" fill="#FFFFFF">.env 六键 → AiLlmService 构造器</text>
+    <text x="360" y="82" text-anchor="middle" font-size="10.5" fill="#DBEAFE">chatReady = Boolean(LLM_API_KEY)</text>
+
+    <line x1="300" y1="90" x2="180" y2="128" stroke="#1A56DB" stroke-width="2" marker-end="url(#ar)"/>
+    <line x1="420" y1="90" x2="540" y2="128" stroke="#1A56DB" stroke-width="2" marker-end="url(#ar)"/>
+
+    <!-- chat branch -->
+    <rect x="40" y="134" width="280" height="34" rx="6" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <text x="180" y="156" text-anchor="middle" font-size="12" font-weight="700" fill="#1E293B">LLM_API_KEY 有值？ → chatReady</text>
+    <line x1="120" y1="168" x2="120" y2="186" stroke="#15803D" stroke-width="2" marker-end="url(#ar)"/>
+    <line x1="240" y1="168" x2="240" y2="186" stroke="#B45309" stroke-width="2" marker-end="url(#ar)"/>
+    <text x="96" y="182" text-anchor="middle" font-size="10" fill="#15803D">true</text>
+    <text x="264" y="182" text-anchor="middle" font-size="10" fill="#B45309">false</text>
+
+    <rect x="40" y="190" width="130" height="84" rx="6" fill="#F0FDF4" stroke="#15803D"/>
+    <text x="105" y="210" text-anchor="middle" font-size="11.5" font-weight="700" fill="#15803D">真调 DeepSeek</text>
+    <text x="105" y="228" text-anchor="middle" font-size="10" fill="#1E293B">stream:true → SSE</text>
+    <text x="105" y="244" text-anchor="middle" font-size="10" fill="#1E293B">streamAnswer 逐 delta</text>
+    <text x="105" y="260" text-anchor="middle" font-size="10" fill="#64748B">遇 [DONE] 哨兵结束</text>
+
+    <rect x="190" y="190" width="130" height="84" rx="6" fill="#FFFBEB" stroke="#B45309"/>
+    <text x="255" y="210" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">devMode 模板</text>
+    <text x="255" y="228" text-anchor="middle" font-size="10" fill="#1E293B">templateAnswer 拼</text>
+    <text x="255" y="244" text-anchor="middle" font-size="10" fill="#1E293B">excerpts 生成</text>
+    <text x="255" y="260" text-anchor="middle" font-size="10" fill="#64748B">仍记 succeeded</text>
+
+    <!-- embedding branch -->
+    <rect x="400" y="134" width="280" height="34" rx="6" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <text x="540" y="156" text-anchor="middle" font-size="12" font-weight="700" fill="#1E293B">EMBEDDING_API_KEY 有值？ → embedReady</text>
+    <line x1="480" y1="168" x2="480" y2="186" stroke="#15803D" stroke-width="2" marker-end="url(#ar)"/>
+    <line x1="600" y1="168" x2="600" y2="186" stroke="#B45309" stroke-width="2" marker-end="url(#ar)"/>
+    <text x="456" y="182" text-anchor="middle" font-size="10" fill="#15803D">true</text>
+    <text x="624" y="182" text-anchor="middle" font-size="10" fill="#B45309">false</text>
+
+    <rect x="400" y="190" width="130" height="84" rx="6" fill="#F0FDF4" stroke="#15803D"/>
+    <text x="465" y="210" text-anchor="middle" font-size="11.5" font-weight="700" fill="#15803D">真调 SiliconFlow</text>
+    <text x="465" y="228" text-anchor="middle" font-size="10" fill="#1E293B">/embeddings 分批 16</text>
+    <text x="465" y="244" text-anchor="middle" font-size="10" fill="#1E293B">bge-m3 → 1024 维</text>
+    <text x="465" y="260" text-anchor="middle" font-size="10" fill="#64748B">按 index 排序归位</text>
+
+    <rect x="550" y="190" width="130" height="84" rx="6" fill="#FFFBEB" stroke="#B45309"/>
+    <text x="615" y="210" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">devMode 伪向量</text>
+    <text x="615" y="228" text-anchor="middle" font-size="10" fill="#1E293B">FNV-1a 词哈希</text>
+    <text x="615" y="244" text-anchor="middle" font-size="10" fill="#1E293B">接口形状与真调一致</text>
+    <text x="615" y="260" text-anchor="middle" font-size="10" fill="#64748B">调用方无感降级</text>
+
+    <!-- notes -->
+    <rect x="40" y="298" width="640" height="56" rx="8" fill="#EFF6FF" stroke="#1A56DB"/>
+    <text x="56" y="320" font-size="11.5" font-weight="700" fill="#1A56DB">自证（启动即验）</text>
+    <text x="56" y="340" font-size="11" fill="#1E293B">api 能启动；key 未配时启动日志打出两条 [AI 降级] warn —— 看到它 = 接线生效、降级路径已就位</text>
+
+    <rect x="40" y="366" width="640" height="56" rx="8" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <text x="56" y="388" font-size="11.5" font-weight="700" fill="#1E293B">纪律（S-03）：键名三处同步</text>
+    <text x="56" y="408" font-size="11" fill="#64748B">env.schema（zod）/ configuration.ts / .env.example —— 漏一处要么启动校验挂、要么静默读空串</text>
+  </g>
+</svg>
